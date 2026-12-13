@@ -23,6 +23,22 @@ class Checks(unittest.TestCase):
      # Removing precisely that additive hook must yield the reference verbatim.
      actual=actual.replace(';self.listeners=[];self.finalizers=[]',';self.listeners=[]')
      actual=actual.replace("            for callback in self.finalizers:\n                try:callback(failure)\n                except Exception:failure=(failure or '')+'\\n'+traceback.format_exc()\n",'')
+    if p.name=='integrated_ui.py':
+     # Exact additive adaptive controls; the remaining historical UI must match.
+     adaptive="""    controls=[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)]
+    if hasattr(a,'compatibility_test'):
+        controls.insert(1,('Tester la compatibilité',a.compatibility_test))
+    if hasattr(a,'compatibility_history'):
+        controls.insert(2,('Historique compatibilité',a.compatibility_history))
+    actions(tools,controls)"""
+     legacy="    actions(tools,[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)])"
+     self.assertEqual(actual.count(adaptive),1)
+     actual=actual.replace(adaptive,legacy)
+    if p.name=='rbsync_entry.py':
+     # Explicitly account for the exact Windows 1224 fix; no other edits accepted.
+     expected="\"\"\"Pinned bundled rbsync CLI, using the private application runtime.\"\"\"\nimport gc\nimport rbsync\nfrom rbsync.cli import main\n\n\ndef install_windows_close_fix():\n    \"\"\"LBR local fix for upstream rbsync 0.2.0; do not broaden its version gate.\"\"\"\n    import os\n    if os.name != 'nt' or rbsync.__version__ != '0.2.0':\n        return\n    from rbsync.rekordbox import Library\n\n    def close(self):\n        try:\n            self.db.close()\n        finally:\n            self.db.engine.dispose()\n            gc.collect()\n\n    Library.close = close\n\n\nif __name__ == '__main__':\n    install_windows_close_fix()\n    raise SystemExit(main())\n"
+     self.assertEqual(actual,expected)
+     actual="\"\"\"Pinned bundled rbsync CLI, using the private application runtime.\"\"\"\nfrom rbsync.cli import main\nif __name__ == '__main__':\n    raise SystemExit(main())\n"
     self.assertEqual(reference.read_text(encoding='utf-8'),actual,str(p))
  def test_crate_unicode_wav_roundtrip(self):
   paths=['C:/Fictif/Été Réunion.wav','D:/Fictif/Autre.flac'];data=new.make_crate(paths)
