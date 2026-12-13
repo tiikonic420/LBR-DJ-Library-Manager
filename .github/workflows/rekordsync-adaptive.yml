@@ -88,3 +88,46 @@ jobs:
           path: .adaptive-validation/
           if-no-files-found: warn
           retention-days: 14
+      - name: Build private Windows runtime after all checks pass (no installer)
+        shell: pwsh
+        run: |
+          python -m venv .build-windows/venv313
+          if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
+          ./Build/build_windows.ps1 -AllowDownloads
+      - name: Prepare read-only Windows diagnostic preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload=Join-Path $PWD '.build-windows/payload'
+          $preview=Join-Path $PWD '.adaptive-preview'
+          New-Item -ItemType Directory -Force -Path "$preview/_internal/app" | Out-Null
+          Copy-Item "$payload/_internal/python" "$preview/_internal/python" -Recurse
+          foreach ($name in @('rekord_compatibility.py','rekord_copy_checks.py','rbsync_entry.py')) {
+            Copy-Item "$payload/_internal/app/$name" "$preview/_internal/app/$name"
+          }
+          Copy-Item "$payload/Licences" "$preview/Licences" -Recurse
+          Copy-Item Build/diagnostic_portable.cmd "$preview/Tester_compatibilite.cmd"
+          @'
+          LBR PERFORMANCE 3.0 - PREVIEW DIAGNOSTIC (non signee)
+          Fermez Rekordbox et votre LBR habituel. Extrayez tout le ZIP dans un nouveau dossier.
+          Double-cliquez sur Tester_compatibilite.cmd.
+          Ce paquet ne contient pas l'interface LBR ni le mode d'ecriture adaptive.
+          Le test utilise des copies temporaires de master.db et verifie les empreintes de l'original.
+          Il ne remplace ni n'installe votre logiciel actuel.
+          Le rapport diagnostic-local.json peut contenir des chemins prives.
+          Une reussite ne valide pas les fichiers ANLZ, l'export USB ou les ecritures reelles.
+          '@ | Set-Content -Encoding utf8 "$preview/LIRE_AVANT_TEST.txt"
+          & "$preview/_internal/python/python.exe" -E -s -B "$preview/_internal/app/rekord_compatibility.py" --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged diagnostic CLI failed' }
+          Get-ChildItem "$preview" -File -Recurse | ForEach-Object {
+            $h=Get-FileHash $_.FullName -Algorithm SHA256
+            "$($h.Hash)  $($_.FullName.Substring($preview.Length+1))"
+          } | Set-Content -Encoding utf8 "$preview/SHA256.txt"
+      - name: Upload diagnostic preview only (no release, no installer)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LBR-PERFORMANCE-3-diagnostic-preview-Windows-x64
+          path: .adaptive-preview/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
