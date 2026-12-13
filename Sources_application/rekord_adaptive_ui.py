@@ -62,7 +62,8 @@ def install(module, workspace):
                 module.messagebox.showinfo("Compatibilité RekordSync",
                     "Les tests de playlists sur copie ont réussi pour Rekordbox "
                     + report["rekordbox_library_version"] +
-                    ".\n\nLes opérations directes sur la Collection et l’USB "
+                    " (version installée : " + str(report.get("rekordbox_installed_version") or "inconnue") +
+                    ").\n\nLes opérations directes sur la Collection et l’USB "
                     "ne sont pas validées. Le verrou d’écriture reste actif.")
             except Exception as exc:
                 controller.status.set("Test de compatibilité non validé")
@@ -71,6 +72,28 @@ def install(module, workspace):
         return hub.run("RekordSync", "Test de compatibilité", work)
 
     module.App.compatibility_test = compatibility_test
+
+    def compatibility_history(controller):
+        from rekord_compatibility import load_history
+        try:
+            rows = load_history(module.CFG_DIR / "adaptive-history.json")
+            if not rows:
+                text = "Aucun test enregistré."
+            else:
+                entries = []
+                for row in reversed(rows[-10:]):
+                    state = ("PASS — diagnostic uniquement" if
+                             row.get("playlist_selftest_passed") is True else "ÉCHEC / INCOMPLET")
+                    entries.append(str(row.get("date", "?"))[:19] + " UTC • RB "
+                                   + str(row.get("rekordbox_library_version") or "?")
+                                   + " • " + state)
+                text = "\n".join(entries)
+            module.messagebox.showinfo("Historique de compatibilité",
+                                       text + "\n\nAucun de ces tests ne constitue une autorisation d’écriture.")
+        except Exception as exc:
+            module.messagebox.showerror("Historique de compatibilité", str(exc))
+
+    module.App.compatibility_history = compatibility_history
 
     # Refuse before any direct pyrekordbox mutation, including automatic
     # creation/import/cleanup in the one-click workflow.
