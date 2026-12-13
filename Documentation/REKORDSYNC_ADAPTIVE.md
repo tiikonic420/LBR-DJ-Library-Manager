@@ -48,3 +48,8 @@ Le rapport peut contenir des chemins locaux : ne pas le publier tel quel. L'hist
 - Aucun installateur ni release. Le correctif local de PERFORMANCE 2.3 reste indépendant.
 
 Ne pas installer cette branche sur une bibliothèque de production. Valider d'abord sur des données de test isolées.
+## PERFORMANCE 3.0 Alpha 2 — pilote de lots
+
+Validation utilisateur déclarée pour Alpha 1 sur PC secondaire : Rekordbox 7.3.0.0379, bibliothèque déclarée 7.2.19, synchronisation d'une playlist de 40 morceaux et contrôle dans Rekordbox, USB compris selon son retour. Ce retour ne qualifie pas les autres bibliothèques ni les futures versions.
+
+Alpha 2 route Synchroniser vers un lot de 1 à 10 playlists ordinaires existantes. Tous les plans sont préparés et exécutés sur copie, puis requalifiés sur copie avant écriture réelle. Une sauvegarde de lot vérifiée est obligatoire ; les écritures restent séquentielles, non atomiques. Le journal enregistre les cibles et les opérations vérifiées ; une interruption bloque les nouveaux lots jusqu'à contrôle manuel. L'inventaire des sauvegardes est en lecture seule et contrôle les empreintes. L'historique ne donne aucun droit d'écriture. La création automatique de playlists/dossiers, la restauration guidée et les imports Collection ne sont pas inclus dans ce jalon. Profil Alpha 2 séparé ; les autres modules restent désactivés. ZIP portable non signé, aucun MSI, SignPath ou publication stable.

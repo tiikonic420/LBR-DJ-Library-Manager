@@ -107,9 +107,49 @@ def execute(db, items, removals, expected, factory, running, progress=lambda *_:
         raise RuntimeError("Rekordbox ouvert avant fin du lot")
 
 
+def journals():
+    from rbsync import config
+    root = Path(config.backups_dir())
+    if not root.is_dir():
+        return []
+    entries = []
+    for path in sorted(root.glob("*/lbr-batch-journal.json"), reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("state") not in ("pending", "interrupted", "verified"):
+                raise ValueError("invalid journal")
+        except (OSError, ValueError):
+            data = {"state": "unreadable"}
+        entries.append((path, data))
+    return entries
+
+
+def require_no_interruption():
+    for path, data in journals():
+        if data.get("state") != "verified":
+            raise RuntimeError("Lot précédent non résolu. Ne pas écrire avant contrôle de la bibliothèque : " + str(path))
+
+
+def recovery_history():
+    """Read-only backup inventory. No restoration of a live database is offered."""
+    result = []
+    for path, data in journals()[:20]:
+        expected = data.get("backup_sha256")
+        try:
+            verified = bool(expected) and fingerprint(path.parent) == expected
+        except (OSError, RuntimeError):
+            verified = False
+        result.append({"state": data.get("state"), "backup": str(path.parent),
+                       "journal": str(path), "backup_verified": verified,
+                       "completed": data.get("completed", []),
+                       "targets": data.get("targets", [])})
+    return {"backups": result, "restore_available": False}
+
+
 def prepare_batch(db, items, removals, *, identity, factory, running, qualifier=qualify_runtime):
     db = Path(db).resolve(strict=True)
     items = requests(items)
+    require_no_interruption()
     before = fingerprint(db.parent)
     assert_source(db, before, running)
     extended = require_qualification(db, identity, qualifier)
@@ -152,6 +192,7 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
     before = receipt["source_files"]
     assert_source(db, before, running)
     with Lock():
+        require_no_interruption()
         extended = require_qualification(db, identity, qualifier)
         with private_copy(db, before, running) as copy:
             expected = inspect(copy, items, removals, factory, running)
@@ -197,10 +238,13 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("prepare", "commit"))
+    parser.add_argument("operation", choices=("prepare", "commit", "history"))
     parser.add_argument("--db", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.operation == "history":
+            print(json.dumps(recovery_history(), ensure_ascii=True))
+            return 0
         with redirect_stdout(sys.stderr):
             from rbsync import rekordbox
             payload = json.load(sys.stdin)

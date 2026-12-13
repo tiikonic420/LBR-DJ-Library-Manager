@@ -31,7 +31,9 @@ class Checks(unittest.TestCase):
     if hasattr(a,'compatibility_history'):
         controls.insert(2,('Historique compatibilité',a.compatibility_history))
     if hasattr(a,'compatibility_sync'):
-        controls.insert(3,('Sync adaptative (1 playlist)',a.compatibility_sync))
+        controls.insert(3,('Sync adaptative (1 à 10)' if getattr(a,'adaptive_batch',False) else 'Sync adaptative (1 playlist)',a.compatibility_sync))
+    if hasattr(a,'adaptive_backup_history'):
+        controls.insert(4,('Sauvegardes adaptatives',a.adaptive_backup_history))
     actions(tools,controls)"""
      legacy="    actions(tools,[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)])"
      self.assertEqual(actual.count(adaptive),1)

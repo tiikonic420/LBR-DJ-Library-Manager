@@ -181,6 +181,27 @@ class CopyChecks(unittest.TestCase):
             for name, ids in (("Warm Up", ["7","1","2"]), ("Alpha second", ["5","4","6"])):
                 self.assertEqual([str(s.ContentID) for s in lib._songs(lib.resolve(name).matches[0])], ids)
 
+    def test_batch_interrupted_journal_blocks_next_write(self):
+        from rekord_batch_sync import prepare_batch, commit_batch, recovery_history
+        items, kw = self.batch_fixture()
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            receipt = prepare_batch(self.source, items, False, **kw)
+            import rekord_batch_sync as batch
+            original = batch.execute
+            def fail_live(db, *args, **kwargs):
+                if Path(db) == self.source:
+                    raise RuntimeError("interruption simulée")
+                return original(db, *args, **kwargs)
+            with patch.object(batch, "execute", side_effect=fail_live):
+                with self.assertRaisesRegex(RuntimeError, "Lot interrompu"):
+                    commit_batch(self.source, items, False, receipt, **kw)
+            rows = recovery_history()["backups"]
+            self.assertEqual(rows[0]["state"], "interrupted")
+            self.assertTrue(rows[0]["backup_verified"])
+            with self.assertRaisesRegex(RuntimeError, "précédent non résolu"):
+                prepare_batch(self.source, items, False, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+
     def test_batch_missing_target_and_changed_m3u_refused(self):
         from rekord_batch_sync import prepare_batch, commit_batch
         items, kw = self.batch_fixture()

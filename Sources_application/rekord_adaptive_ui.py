@@ -19,6 +19,8 @@ def run_batch(module, operation, items, removals, receipt=None):
                    input=json.dumps(payload, ensure_ascii=True))
     if operation == "prepare":
         options["timeout"] = 1800
+    elif operation == "history":
+        options["timeout"] = 180
     result = module.run_process([str(python), "-E", "-s", "-B", str(script), operation,
                                  "--db", str(module.master_db_path())], **options)
     report = json.loads(result.stdout)
@@ -83,7 +85,7 @@ def run_local(module, operation, m3u, target, allow_removals, receipt=None):
 
 def require_write(module):
     if os.environ.get("LBR_ALPHA_PILOT") == "1":
-        raise RuntimeError("Alpha 1 : seules les opérations du bouton Sync adaptative (1 playlist) sont autorisées.")
+        raise RuntimeError("Alpha : seules les écritures du moteur adaptatif sont autorisées.")
     report = run_probe(module, write=True)
     if report.get("upstream_write_allowed") is not True:
         raise RuntimeError("Écriture refusée : contrôle de compatibilité incomplet.")
@@ -279,6 +281,25 @@ def install(module, workspace):
 
     if os.environ.get("LBR_ALPHA_PILOT") == "1" and os.environ.get("LBR_ALPHA_VERSION") == "2":
         module.App.compatibility_sync = batch_sync
+        module.App.adaptive_batch = True
+        def backup_history(controller):
+            def work():
+                try:
+                    rows = run_batch(module, "history", [], False)["backups"]
+                    for row in rows:
+                        controller.append(str(row["state"]) + " : " + row["backup"]
+                            + " ; SHA-256 " + ("OK" if row["backup_verified"] else "NON VÉRIFIÉ"))
+                    detail = "\n\n".join(
+                        str(row["state"]) + " • " + ("SHA-256 OK" if row["backup_verified"] else "Non vérifiée")
+                        + "\n" + row["backup"] + "\n"
+                        + str(len(row["completed"])) + "/" + str(len(row["targets"])) + " playlists"
+                        for row in rows[:8]) or "Aucune sauvegarde de lot enregistrée."
+                    module.messagebox.showinfo("Sauvegardes adaptatives",
+                        detail + "\n\nInventaire uniquement : aucune restauration automatique.")
+                except Exception as exc:
+                    module.messagebox.showerror("Sauvegardes adaptatives", str(exc))
+            return hub.run("RekordSync", "Vérification des sauvegardes", work)
+        module.App.adaptive_backup_history = backup_history
 
     if os.environ.get("LBR_ALPHA_PILOT") == "1":
         def alpha_disabled(*args, **kwargs):
