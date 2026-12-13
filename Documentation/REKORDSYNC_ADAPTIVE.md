@@ -1,34 +1,50 @@
-# PERFORMANCE 3.0 — RekordSync 6.0 (développement)
+# PERFORMANCE 3.0 — RekordSync 6.0 (développement expérimental)
 
 Périmètre : moteur et sécurité uniquement. MSI, signature et SignPath hors périmètre. Aucun changement de main ou de publication. Les sources historiques des moteurs restent intactes.
 
-## Jalon 1 et 2 : diagnostic intégré et protections
+## Diagnostic intégré et protections
+
 - Correctif de fermeture SQLAlchemy pour rbsync 0.2.0 sous Windows dans le point d'entrée privé.
 - Sonde de compatibilité : copie privée des quatre fichiers DB/XML, empreintes SHA-256 avant/après, selftest isolé avec délai, contrôle exact des dix étapes et du résultat final.
 - Détection de version de bibliothèque, comparaison avec la version de l'installation pyrekordbox et la version produit de rekordbox.exe, contrôle des quatre dépendances épinglées.
+- Qualification complémentaire sur copie : création, modification et réorganisation d'une playlist, contrôle d'intégrité SQLite/SQLCipher, empreinte du schéma et de toutes les colonnes des tables Content/Cue/File/Hot Cue et des playlists sans rapport avec le test.
 - Boutons Tester la compatibilité et Historique compatibilité ; historique JSON borné, écrit atomiquement, sans chemins de bibliothèque ni sorties brutes.
-- Garde commune avant la synchronisation, l'ajout à la Collection, la création de structure, le nettoyage et la suppression, puis au niveau des appels d'écriture. Les versions non reconnues par rbsync et les divergences de chemin/version restent bloquées, y compris si un diagnostic a réussi.
+- Garde commune avant la synchronisation historique, l'ajout à la Collection, la création de structure, le nettoyage et la suppression, puis au niveau des appels d'écriture. Les versions non reconnues par rbsync et les divergences de chemin/version restent bloquées dans ces opérations historiques, y compris si un diagnostic a réussi.
 - Snapshot commun incluant masterPlaylists6.xml lorsqu'il existe.
-- Tests unitaires sur données fictives et workflow de tests Windows/Linux ; campagne de non-régression Windows distincte sans MSI.
 
-Commande de développement (Rekordbox fermé, Python privé avec dépendances) :
+## Sync adaptative (1 playlist)
+
+Ce bouton expérimental ne débloque pas globalement une version inconnue.
+
+1. Fermer Rekordbox, actualiser la liste, choisir une playlist Rekordbox existante et le dossier source.
+2. Désactiver le retrait de la Collection. Si le retrait des références de cette seule playlist est voulu, cocher Retirer de la playlist.
+3. Le moteur vérifie l'installation exacte, les dépendances et leurs empreintes, puis effectue le selftest et les contrôles complémentaires sur copies temporaires.
+4. Le plan réel de cette playlist est appliqué et vérifié sur une autre copie privée. Les pistes absentes, ambiguës, hors ligne, doublons et références invalides sont refusés dans ce mode.
+5. Lire le résumé des ajouts/retraits et confirmer explicitement. L'ordre cible est celui du M3U généré.
+6. L'aperçu expire après 15 minutes et est invalidé si la base, le M3U, le moteur, la version, la cible ou les options changent. Le plan est retesté sur copie, puis une sauvegarde rbsync est créée et son contenu SHA-256 vérifié avant toute écriture.
+7. Le moteur n'écrit que la playlist existante confirmée, sans création de dossier ni modification de la Collection. Il relit ensuite l'ordre et les références ainsi que les données protégées.
+
+En cas d'erreur, ne pas relancer une écriture : le journal indique le chemin de sauvegarde si elle a été créée. Aucune restauration automatique n'est exécutée, car une modification concurrente pourrait être écrasée. Utiliser une sauvegarde qualifiée avec Rekordbox fermé.
+
+Cette validation est locale et spécifique à l'opération : elle ne constitue ni une certification ni une permission persistante. Le mode refait les tests avant un nouvel aperçu. Le contrôle des processus ne peut pas empêcher un utilisateur ou un autre logiciel d'ouvrir la base pendant une écriture ; maintenir Rekordbox et les autres éditeurs fermés.
+
+## Développement et tests
+
+Avec Python privé, dépendances épinglées et Rekordbox fermé :
+
 ```powershell
 python Sources_application/rekord_compatibility.py --db "C:\chemin\master.db"
 python Tests/test_rekord_compatibility.py
+python Tests/test_rekord_copy_checks.py
 ```
 
-Le rapport peut contenir des chemins locaux : ne pas le publier tel quel. Un diagnostic de bibliothèque sur copie n'est pas une certification Rekordbox. Un fichier d'historique ne confère jamais de droits d'écriture.
+Le rapport peut contenir des chemins locaux : ne pas le publier tel quel. L'historique ne confère jamais de droits d'écriture. Les tests d'intégration utilisent la bibliothèque synthétique non chiffrée provenant de l'archive source MIT déjà fournie. Le workflow Windows exécute aussi les 17 suites de non-régression historiques sans MSI.
 
-## Limites de ce jalon
-- Le contrôle de version d'exécutable, les UI et les dépendances doivent être qualifiés avec une véritable installation Rekordbox Windows. Une version impossible à identifier bloque volontairement les écritures.
-- La garde est conservatrice et exige le runtime privé. Elle ne rend pas encore 7.3.0 utilisable pour les écritures sur cette branche. Le correctif local déjà utilisé sur PERFORMANCE 2.3 reste indépendant.
-- Les tests rbsync couvrent des playlists existantes, des comptes de Cues et la restauration de test, pas tous les champs Cues/Beatgrids, les ajouts/suppressions de Collection ni l'USB.
-- Aucun installateur ni release de ce jalon.
+## Limites et jalons restants
 
-## Jalons restants
-1. Qualifier les opérations directes pyrekordbox sur copies, intégrité, schéma, métadonnées et analyse. Vérifier les sauvegardes et le comportement si la bibliothèque change ou si Rekordbox redémarre.
-2. Enregistrer des validations par version exacte, empreinte du moteur, schéma et capacités réellement testées. Après confirmation explicite, autoriser une opération de playlist limitée ; pas de contournement global du verrou.
-3. Étendre l'autorisation aux autres capacités seulement après qualification correspondante. Tester Windows réel, les Cues/Beatgrids, l'export USB et les performances sur gros catalogue.
-4. Gestionnaire de moteurs avec paquets épinglés, vérification d'intégrité et retour arrière. Distribution EXE classique à qualifier séparément.
+- Le contrôle de version d'exécutable, le runtime empaqueté, les UI et les opérations sur une véritable bibliothèque chiffrée Rekordbox Windows restent à qualifier. Une version impossible à identifier bloque volontairement les écritures.
+- Les contrôles portent sur les données protégées présentes dans la base. Les fichiers d'analyse ANLZ externes (dont les beatgrids), l'export USB et les opérations directes d'ajout/suppression de la Collection ne sont pas validés par ce mode.
+- Les performances sur le catalogue réel de grande taille, le cache de qualification par version/schéma/empreinte, la restauration guidée et le gestionnaire indépendant des moteurs restent à développer ou qualifier.
+- Aucun installateur ni release. Le correctif local de PERFORMANCE 2.3 reste indépendant.
 
-Ne pas installer ce jalon sur une bibliothèque de production.
+Ne pas installer cette branche sur une bibliothèque de production. Valider d'abord sur des données de test isolées.
