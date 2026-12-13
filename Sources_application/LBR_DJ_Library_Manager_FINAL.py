@@ -14,7 +14,9 @@ from design_system import Skin
 from dashboard import Dashboard
 from release_info import VERSION
 
-core.CONFIG=Path(os.getenv('APPDATA',str(Path.home())))/'LBR-DJ-Library-Manager-Candidates'/'interface.json'
+ALPHA_PILOT=os.environ.get('LBR_ALPHA_PILOT')=='1'
+PROFILE='LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager-Candidates'
+core.CONFIG=Path(os.getenv('APPDATA',str(Path.home())))/PROFILE/'interface.json'
 CONFIG=core.CONFIG
 ENGINES['TagStudio']=('tag_studio','Tag Studio','Tags, pochettes et renommage','1.6 intégré','Green')
 PALETTES['sombre'].update(bg='#090f19',side='#0b121e',card='#101927',input='#141f30',border='#253248',hover='#1b2940',blue='#245fff',purple='#8733f4',orange='#f15a18',green='#00a876',warn='#d99b30',warnbg='#2a2115')
@@ -33,6 +35,11 @@ class LBRManager(core.LBRManager):
         self.workspace=Workspace(self)
         self.workspace_button=ttk.Button(self.side,text='Bibliothèque et sécurité',command=self.workspace.open)
         self.workspace_button.pack(fill='x',pady=5)
+        if ALPHA_PILOT:
+            self.workspace_button.state(['disabled'])
+            for key, button in self.nav.items():
+                if key not in ('Accueil','RekordSync','Paramètres'):
+                    button.state(['disabled'])
         from release_info import VERSION
         self.title('LBR DJ Library Manager — '+VERSION)
         self.theme_scope(self.side)
@@ -96,6 +103,9 @@ class LBRManager(core.LBRManager):
         if snapshot!=self.metric_snapshot:self.metric_snapshot=snapshot;self.dashboard.queue_draw()
         self.after(1000,self.refresh_metrics)
     def show_page(self,key):
+        if ALPHA_PILOT and key not in ('Accueil','RekordSync','Paramètres'):
+            messagebox.showinfo('Alpha 1','Ce module reste hors périmètre de ce test RekordSync.')
+            return
         if key==self.current:return
         if key not in self.pages:
             body=self.page(key)
@@ -211,7 +221,7 @@ class LBRManager(core.LBRManager):
             self.hub.ui(messagebox.showinfo,'Diagnostic installation','Rapport enregistré :\n'+str(path),parent=self)
         self.hub.run('Manager','Diagnostic installation',job)
     def open_logs(self):
-        path=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'LBR-DJ-Library-Manager'/'logs'
+        path=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/('LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'
         path.mkdir(parents=True,exist_ok=True)
         if os.name=='nt':os.startfile(str(path))
     def open_guide(self):
@@ -361,6 +371,10 @@ class LBRManager(core.LBRManager):
     def prepare_module(self,key,module):
         from task_hub import managed,ThreadFacade,DialogFacade
         if getattr(module,'_coordinated',False):return
+        if ALPHA_PILOT and key=='RekordSync':
+            module.CFG_DIR=Path(os.getenv('APPDATA',str(Path.home())))/PROFILE/'rekordsync'
+            module.CFG=module.CFG_DIR/'v2.json'
+            module.WORK=module.CFG_DIR/'generated-playlists'
         specs={
             'MusicGenre':(['scan','apply'],['scan']),
             'RekordSync':(['scan','refresh_rb_folders','doctor','plan_all','import_collection','apply_all','sync_one_click','delete_selected_target'],['scan','refresh_rb_folders']),
@@ -395,7 +409,7 @@ class LBRManager(core.LBRManager):
             self.metric_snapshot=None
     def report_task_error(self,owner,title,details):
         from datetime import datetime
-        log=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'LBR-DJ-Library-Manager'/'logs'/'tasks.log';log.parent.mkdir(parents=True,exist_ok=True)
+        log=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/('LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'/'tasks.log';log.parent.mkdir(parents=True,exist_ok=True)
         if log.exists() and log.stat().st_size>3*1024*1024:log.replace(log.with_suffix('.previous.log'))
         with log.open('a',encoding='utf-8') as f:f.write(f'\n{datetime.now().isoformat()} {owner} / {title}\n{details}\n')
         messagebox.showerror('Traitement interrompu','Une erreur est survenue. Consulte le journal :\n'+str(log),parent=self)

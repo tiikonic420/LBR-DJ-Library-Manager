@@ -6,7 +6,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-LOG_DIR = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LBR-DJ-Library-Manager' / 'logs'
+if (ROOT / 'ALPHA1.marker').is_file():
+    os.environ['LBR_ALPHA_PILOT'] = '1'
+    os.environ['RBSYNC_HOME'] = str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LBR-PERFORMANCE-3-Alpha1' / 'rbsync')
+PROFILE = 'LBR-PERFORMANCE-3-Alpha1' if os.environ.get('LBR_ALPHA_PILOT') == '1' else 'LBR-DJ-Library-Manager'
+LOG_DIR = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / PROFILE / 'logs'
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 log_path=LOG_DIR/'application.log'
 if log_path.exists() and log_path.stat().st_size>3*1024*1024:

@@ -5,6 +5,7 @@ All historical RekordSync write entry points also pass the same runtime gate.
 """
 import functools
 import json
+import os
 from pathlib import Path
 
 
@@ -15,7 +16,7 @@ def run_probe(module, *, write=False, history=None):
     script = Path(module.__file__).resolve().parents[1] / "rekord_compatibility.py"
     if not script.is_file():
         raise RuntimeError("Gestionnaire de compatibilité absent.")
-    args = [str(python), str(script), "--db", str(module.master_db_path())]
+    args = [str(python), "-E", "-s", "-B", str(script), "--db", str(module.master_db_path())]
     if write:
         args.append("--write-policy")
     if history is not None:
@@ -40,7 +41,7 @@ def run_local(module, operation, m3u, target, allow_removals, receipt=None):
     if not python:
         raise RuntimeError("Le moteur Python privé de LBR est requis.")
     script = Path(module.__file__).resolve().parents[1] / "rekord_local_sync.py"
-    args = [str(python), str(script), operation, "--db", str(module.master_db_path()),
+    args = [str(python), "-E", "-s", "-B", str(script), operation, "--db", str(module.master_db_path()),
             "--m3u", str(m3u), "--playlist", target]
     if allow_removals:
         args.append("--allow-removals")
@@ -63,6 +64,8 @@ def run_local(module, operation, m3u, target, allow_removals, receipt=None):
 
 
 def require_write(module):
+    if os.environ.get("LBR_ALPHA_PILOT") == "1":
+        raise RuntimeError("Alpha 1 : seules les opérations du bouton Sync adaptative (1 playlist) sont autorisées.")
     report = run_probe(module, write=True)
     if report.get("upstream_write_allowed") is not True:
         raise RuntimeError("Écriture refusée : contrôle de compatibilité incomplet.")
@@ -155,7 +158,8 @@ def install(module, workspace):
                     controller.status.set("Playlist déjà à jour • test réussi")
                     module.messagebox.showinfo("Mode adaptatif", "La playlist est déjà à jour.")
                     return
-                detail = ("Rekordbox " + receipt["identity"]["version"] + "\n" + target
+                detail = ("Rekordbox installé : " + str(receipt["identity"].get("installed_version", "?"))
+                          + "\nBibliothèque : " + receipt["identity"]["version"] + "\n" + target
                           + "\n\nMorceaux après synchronisation : " + str(len(signature["desired"]))
                           + "\nAjouts : " + str(len(add)) + "\nRetraits de cette playlist : " + str(len(remove))
                           + "\nOrdre : celui du dossier source.\n\n"
@@ -187,6 +191,12 @@ def install(module, workspace):
         return hub.run("RekordSync", "Synchronisation adaptative", work)
 
     module.App.compatibility_sync = compatibility_sync
+
+    if os.environ.get("LBR_ALPHA_PILOT") == "1":
+        def alpha_disabled(*args, **kwargs):
+            module.messagebox.showinfo("Alpha 1", "Action hors périmètre : utilise Sync adaptative (1 playlist).")
+        for name in ("import_collection", "apply_all", "sync_one_click", "delete_selected_target", "install"):
+            setattr(module.App, name, alpha_disabled)
 
     # Refuse before any direct pyrekordbox mutation, including automatic
     # creation/import/cleanup in the one-click workflow.

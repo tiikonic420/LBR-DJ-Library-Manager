@@ -121,6 +121,16 @@ class CompatibilityTests(unittest.TestCase):
             with self.subTest(values=values):
                 self.assertIsNone(compat.resolve_executable_versions(*values))
 
+    def test_alpha_divergent_pair_is_exact(self):
+        from rekord_local_sync import qualified_version_pair
+        evidence = {"version": "7.3.0", "product_version": "7.3.0.0379", "file_version": "7.3.0.0"}
+        self.assertTrue(qualified_version_pair("7.2.19", evidence))
+        self.assertTrue(qualified_version_pair("7.3.0", evidence))
+        self.assertFalse(qualified_version_pair("7.2.18", evidence))
+        self.assertFalse(qualified_version_pair("7.2.19", dict(evidence, version="7.3.1")))
+        self.assertFalse(qualified_version_pair("7.2.19", dict(evidence, product_version="7.3.0.0380")))
+        self.assertFalse(qualified_version_pair("7.2.19", dict(evidence, version=None)))
+
     def test_runtime_guard_requires_positive_policy(self):
         with patch.object(ui, "run_probe", return_value={"playlist_selftest_passed": True}):
             with self.assertRaises(RuntimeError):

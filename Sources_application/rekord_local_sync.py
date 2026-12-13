@@ -27,6 +27,18 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def qualified_version_pair(library, evidence):
+    """Alpha pilot: only the observed divergent pair is eligible for copy qualification."""
+    actual = evidence.get("version")
+    if not library or normalized_version(library) != library or not actual:
+        return False
+    return actual == library or (
+        library == "7.2.19" and actual == "7.3.0"
+        and evidence.get("product_version") == "7.3.0.0379"
+        and evidence.get("file_version") == "7.3.0.0"
+    )
+
+
 def runtime_identity(db):
     import rbsync
     from rbsync import config, rekordbox
@@ -39,7 +51,7 @@ def runtime_identity(db):
         raise RuntimeError("La bibliothèque du moteur ne correspond pas à master.db")
     version = config.rekordbox_version(db.parent)
     evidence = installed_version_evidence()
-    if not version or normalized_version(version) != version or evidence["version"] != version:
+    if not qualified_version_pair(version, evidence):
         raise RuntimeError("Versions de l’exécutable et de la bibliothèque différentes ou inconnues")
     components = {name: metadata.version(name) for name in PINNED_COMPONENTS}
     if components != PINNED_COMPONENTS or rbsync.__version__ != "0.2.0":
@@ -66,6 +78,7 @@ def runtime_identity(db):
                  "rekord_compatibility.py", "rbsync_entry.py"):
         digest.update((name + sha(Path(__file__).with_name(name))).encode("ascii"))
     return {"version": version, "components": components, "engine_sha256": digest.hexdigest(),
+            "installed_version": evidence["version"],
             "product_version": evidence["product_version"], "file_version": evidence["file_version"]}
 
 
@@ -158,11 +171,7 @@ def qualify_runtime(db):
                  rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
 
 
-def prepare(db, m3u, target, allow_removals, *, identity, factory, running,
-            qualifier=qualify_runtime):
-    db, m3u = Path(db).resolve(strict=True), Path(m3u).resolve(strict=True)
-    before, m3u_hash = fingerprint(db.parent), sha(m3u)
-    assert_source(db, before, running)
+def require_qualification(db, identity, qualifier):
     report = qualifier(db)
     extended = report.get("extended_playlist_checks") or {}
     checks = ("creation_verified", "update_verified", "reorder_verified", "integrity_verified")
@@ -170,6 +179,15 @@ def prepare(db, m3u, target, allow_removals, *, identity, factory, running,
             or report.get("rekordbox_library_version") != identity["version"]
             or not all(extended.get(k) is True for k in checks)):
         raise RuntimeError("Qualification générale non réussie")
+    return extended
+
+
+def prepare(db, m3u, target, allow_removals, *, identity, factory, running,
+            qualifier=qualify_runtime):
+    db, m3u = Path(db).resolve(strict=True), Path(m3u).resolve(strict=True)
+    before, m3u_hash = fingerprint(db.parent), sha(m3u)
+    assert_source(db, before, running)
+    extended = require_qualification(db, identity, qualifier)
     check_m3u(m3u, m3u_hash)
     with private_copy(db, before, running) as copy:
         exercise_result = exercise(copy, m3u, target, allow_removals, factory, running)
@@ -182,7 +200,8 @@ def prepare(db, m3u, target, allow_removals, *, identity, factory, running,
             "exercise": exercise_result, "usb_validated": False}
 
 
-def commit(db, m3u, target, allow_removals, receipt, *, identity, factory, running):
+def commit(db, m3u, target, allow_removals, receipt, *, identity, factory, running,
+           qualifier=qualify_runtime):
     """Apply exactly one confirmed preview, never restoring automatically on failure."""
     from rbsync import backup
     from rbsync.lock import Lock
@@ -198,6 +217,10 @@ def commit(db, m3u, target, allow_removals, receipt, *, identity, factory, runni
     check_m3u(m3u, receipt["m3u_sha256"])
     assert_source(db, before, running)
     with Lock():
+        extended = require_qualification(db, identity, qualifier)
+        assert_source(db, before, running)
+        if extended.get("schema_sha256") != receipt["exercise"]["protected"]["schema"]["sha256"]:
+            raise RuntimeError("Schéma modifié depuis la qualification")
         with private_copy(db, before, running) as copy:
             verified = exercise(copy, m3u, target, allow_removals, factory, running)
         if verified != receipt["exercise"]:

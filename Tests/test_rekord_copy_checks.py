@@ -92,17 +92,17 @@ class CopyChecks(unittest.TestCase):
         with self.factory(str(self.source)) as lib:
             paths = [lib.track(str(i)).path for i in (7, 1, 2)]
         m3u.write_text("#EXTM3U\n" + "\n".join(paths) + "\n", encoding="utf-8")
-        identity = {"version": "7.3.0", "engine_sha256": "synthetic", "components": {}}
+        identity = {"version": "7.2.19", "installed_version": "7.3.0", "product_version": "7.3.0.0379", "file_version": "7.3.0.0", "engine_sha256": "synthetic", "components": {}}
         running = lambda: False
         def qualifier(db):
             original = fingerprint(db.parent)
             with private_copy(db, original, running) as copy:
                 extended = qualify_copy(copy, live_source=db, library_factory=self.factory,
                                          running=running)
-            return {"playlist_selftest_passed": True, "rekordbox_library_version": "7.3.0",
+            return {"playlist_selftest_passed": True, "rekordbox_library_version": "7.2.19",
                     "extended_playlist_checks": extended}
-        kw = dict(identity=identity, factory=self.factory, running=running)
-        receipt = prepare(self.source, m3u, "Warm Up", False, qualifier=qualifier, **kw)
+        kw = dict(identity=identity, factory=self.factory, running=running, qualifier=qualifier)
+        receipt = prepare(self.source, m3u, "Warm Up", False, **kw)
         return m3u, receipt, kw
 
     def test_adaptive_preview_then_exact_single_playlist_write(self):
@@ -127,6 +127,15 @@ class CopyChecks(unittest.TestCase):
             m3u.write_text("#EXTM3U\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "M3U a changé"):
                 commit(self.source, m3u, "Warm Up", False, receipt, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertFalse((self.root / "backups").exists())
+
+    def test_forged_receipt_cannot_skip_general_qualification(self):
+        m3u, receipt, kw = self.local_preview()
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            with self.assertRaisesRegex(RuntimeError, "Qualification générale"):
+                commit(self.source, m3u, "Warm Up", False, receipt,
+                       **dict(kw, qualifier=lambda _: {"playlist_selftest_passed": False}))
         self.assertEqual(fingerprint(self.source.parent), self.original)
         self.assertFalse((self.root / "backups").exists())
 

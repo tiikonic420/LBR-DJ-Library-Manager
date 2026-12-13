@@ -131,3 +131,39 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+
+      - name: Prepare portable Alpha 1 pilot (no installer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload=Join-Path $PWD '.build-windows/payload'
+          $app=Join-Path $payload '_internal/app'
+          Set-Content -Encoding ascii "$app/ALPHA1.marker" 'REKORDSYNC PILOT ONLY'
+          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 1'","STAGE = 50")
+          @'
+          PERFORMANCE 3.0 ALPHA 1 - TEST SUR PC SECONDAIRE UNIQUEMENT
+          Non signe, sans installation. Fermer LBR habituel et Rekordbox.
+          Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
+          Profil Alpha separe des reglages habituels. La base Rekordbox reste la vraie base.
+          Commencer par une sauvegarde Rekordbox native et une playlist de test non importante.
+          Utiliser uniquement Sync adaptative (1 playlist), avec morceaux deja dans la Collection.
+          L'aperçu et la qualification utilisent des copies ; confirmer applique une vraie ecriture.
+          Une sauvegarde verifiee est creee avant l'ecriture. Pas de restauration automatique.
+          Les autres modules et les ecritures historiques sont desactives pour ce pilote.
+          USB, ANLZ et usage en prestation non valides. Ne pas utiliser sur le PC DJ principal.
+          '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
+          @{version='PERFORMANCE 3.0 Alpha 1';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_local_sync.py" --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged adaptive CLI failed' }
+          Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
+            $h=Get-FileHash $_.FullName -Algorithm SHA256
+            "$($h.Hash)  $($_.FullName.Substring($payload.Length+1))"
+          } | Set-Content -Encoding utf8 "$payload/SHA256_ALPHA.txt"
+      - name: Upload portable Alpha 1 (not a stable release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LBR-PERFORMANCE-3-Alpha1-Windows-x64
+          path: .build-windows/payload/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
