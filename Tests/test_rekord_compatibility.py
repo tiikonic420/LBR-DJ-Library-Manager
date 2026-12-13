@@ -85,20 +85,30 @@ class CompatibilityTests(unittest.TestCase):
         self.assertNotIn(str(self.db), history.read_text(encoding="utf-8"))
 
     def test_runtime_policy_keeps_unverified_versions_blocked(self):
-        def check(version, running=False, default=None):
+        def check(version, running=False, default=None, installed="7.2.9"):
             return compat.runtime_policy(self.db, lambda: running, lambda _: version,
                                          lambda v: v.startswith("7.2."),
-                                         self.db if default is None else default)
+                                         self.db if default is None else default, installed)
         self.assertEqual(check("7.2.9"), "7.2.9")
         for version in ("7.3.0", "7.3.1", "8.0.0", None):
             with self.assertRaises(RuntimeError):
                 check(version)
         with self.assertRaises(RuntimeError):
             check("7.2.9", running=True)
+        with self.assertRaises(RuntimeError):
+            check("7.2.9", installed="7.3.0")
+        with self.assertRaises(RuntimeError):
+            check("7.2.9", installed=None)
         other = self.directory / "other.db"
         other.write_bytes(b"other")
         with self.assertRaises(RuntimeError):
             check("7.2.9", default=other)
+
+    def test_installed_version_normalization(self):
+        for value in ("7.3.0", "7.3.0.0"):
+            self.assertEqual(compat.normalized_version(value), "7.3.0")
+        for value in ("7.3", "7.3.0.1", "7.3.0 beta", None):
+            self.assertIsNone(compat.normalized_version(value))
 
     def test_runtime_guard_requires_positive_policy(self):
         with patch.object(ui, "run_probe", return_value={"playlist_selftest_passed": True}):
