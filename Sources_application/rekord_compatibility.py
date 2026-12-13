@@ -1,5 +1,7 @@
 """Read-only compatibility probe; never grants permission to write a live library."""
 import argparse
+from datetime import datetime, timezone
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -12,6 +14,19 @@ import importlib.metadata as metadata
 
 FILES = ("master.db", "master.db-wal", "master.db-shm", "masterPlaylists6.xml")
 PASS = "RESULT: PASS - rbsync works with this rekordbox library."
+CHECKS = (
+    "create playlist from 5 tracks (URL / NFD / case path variants)",
+    "playlist exists with 5 tracks",
+    "update: keep 3, remove 2, add 3",
+    "same playlist ID, exactly the new 6 tracks",
+    "only live tracks, track numbers 1..6",
+    "cues unchanged, no tracks added to collection",
+    "run again: nothing to change",
+    "reorder to match the file",
+    "order matches the file",
+    "restore latest backup undoes the reorder",
+)
+HISTORY_LIMIT = 40
 
 
 def fingerprint(directory):
@@ -27,10 +42,60 @@ def fingerprint(directory):
 
 
 def passed(result):
-    return (result.returncode == 0 and PASS in result.stdout.splitlines()
-            and len(re.findall(r"^\s*\[PASS\]", result.stdout, re.M)) == 10
-            and "[FAIL]" not in result.stdout and "SKIP:" not in result.stdout
-            and "restore latest backup undoes the reorder" in result.stdout)
+    checks = re.findall(r"^\s*\[PASS\] (.+)$", result.stdout, re.M)
+    return (result.returncode == 0 and result.stdout.splitlines().count(PASS) == 1
+            and tuple(checks) == CHECKS and "[FAIL]" not in result.stdout
+            and "SKIP:" not in result.stdout
+            and "Traceback" not in getattr(result, "stderr", ""))
+
+
+def load_history(path):
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise ValueError("Historique de compatibilité illisible")
+    return data
+
+
+def save_history(path, report):
+    """Bounded atomic diagnostic history; it is never an authorization store."""
+    path = Path(path)
+    rows = load_history(path)
+    row = {key: report[key] for key in ("rekordbox_library_version",
+           "playlist_selftest_passed", "components", "returncode") if key in report}
+    row.update(date=datetime.now(timezone.utc).isoformat(),
+               live_write_authorized=False, usb_validated=False)
+    rows = (rows + [row])[-HISTORY_LIMIT:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=".compat-", suffix=".json", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(rows, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def runtime_policy(db, running, version, tested, default_path):
+    """Conservative gate for normal writes; local probe reports grant no access."""
+    db = Path(db).resolve(strict=True)
+    if running():
+        raise RuntimeError("Fermer Rekordbox avant toute écriture")
+    if not default_path or db != Path(default_path).resolve(strict=True):
+        raise RuntimeError("La bibliothèque du moteur ne correspond pas à master.db")
+    detected = version(db.parent)
+    if not detected or not re.fullmatch(r"\d+\.\d+\.\d+", detected):
+        raise RuntimeError("Version de bibliothèque inconnue")
+    if not tested(detected):
+        raise RuntimeError(f"Rekordbox {detected} non validé pour les écritures. "
+                           "Le test local est informatif pour ce jalon.")
+    return detected
 
 
 def probe(db, entry, running, version, timeout=600):
@@ -49,12 +114,13 @@ def probe(db, entry, running, version, timeout=600):
         target = Path(tmp)
         for name in before:
             shutil.copy2(directory / name, target / name)
-        if running() or fingerprint(directory) != before or fingerprint(target) != before:
+        if (running() or fingerprint(directory) != before or fingerprint(target) != before
+                or version(target) != detected):
             raise RuntimeError("Bibliothèque modifiée pendant la copie")
         result = subprocess.run(
             [sys.executable, str(entry), "selftest", "--db", str(target / "master.db")],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8",
+            timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8",
                                   "RBSYNC_HOME": str(target / "rbsync-home")})
         if running() or fingerprint(directory) != before or version(directory) != detected:
             raise RuntimeError("Bibliothèque modifiée pendant le test")
@@ -67,12 +133,26 @@ def main():
     from rbsync import config, rekordbox
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--history", type=Path)
+    parser.add_argument("--write-policy", action="store_true")
     args = parser.parse_args()
     try:
+        import rbsync
+        if rbsync.__version__ != "0.2.0":
+            raise RuntimeError("Version rbsync non qualifiée par ce jalon")
+        if args.write_policy:
+            detected = runtime_policy(args.db, rekordbox.is_running,
+                                      config.rekordbox_version, config.is_tested,
+                                      rekordbox.default_db_path())
+            print(json.dumps({"rekordbox_library_version": detected,
+                              "upstream_write_allowed": True}))
+            return 0
         report = probe(args.db, Path(__file__).with_name("rbsync_entry.py"),
                        rekordbox.is_running, config.rekordbox_version)
         report["components"] = {name: metadata.version(name) for name in
                                 ("rekordbox-playlist-sync", "pyrekordbox", "SQLAlchemy")}
+        if args.history:
+            save_history(args.history, report)
         print(json.dumps(report, ensure_ascii=True, indent=2))
         return 0 if report["playlist_selftest_passed"] else 1
     except Exception as exc:
