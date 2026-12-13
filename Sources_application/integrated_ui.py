@@ -119,7 +119,10 @@ def build_rekord(a):
     a.logcard=ttk.Frame(a,style='Card.TFrame',padding=12)
     a.logbody=ttk.Frame(a.logcard,style='Card.TFrame');a.log=journal(a.logbody,6);a.log_visible=False
     tools=ttk.Frame(a,style='Card.TFrame',padding=12);tools.pack(fill='x')
-    actions(tools,[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)])
+    controls=[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)]
+    if hasattr(a,'compatibility_test'):
+        controls.insert(1,('Tester la compatibilité',a.compatibility_test))
+    actions(tools,controls)
     a.log_toggle_btn=ttk.Button(tools,text='Journal technique ▼',command=a.toggle_log);a.log_toggle_btn.pack(anchor='w',pady=(5,0))
     # toggle_log inserts before this direct sibling.
     def toggle():
