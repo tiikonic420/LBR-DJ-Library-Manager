@@ -42,6 +42,12 @@ jobs:
       - name: Provision hash-verified audio test tool
         shell: pwsh
         run: ./Build/prepare_ci_tools.ps1
+      - name: Use the same isolated scratch directory as historical Windows CI
+        shell: pwsh
+        run: |
+          $scratch=Join-Path $env:GITHUB_WORKSPACE '.ci-temp'
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          foreach ($name in @('TMP','TEMP','TMPDIR')) { Add-Content -LiteralPath $env:GITHUB_ENV -Value ($name+'='+$scratch) }
       - name: Install existing pinned project dependencies
         shell: pwsh
         run: |
@@ -59,6 +65,17 @@ jobs:
           if ($rows.Count -ne 17 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Regression suite incomplete or failed' }
           $audio=Get-Content .adaptive-validation/audio_formats.log -Raw
           if ($audio -notmatch 'Ran 7 tests' -or $audio -match '(?im)^FAILED\b|^ERROR:|^Traceback|^OK\s+\(skipped=|\.\.\.\s+skipped\b' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete, skipped or failed' }
+      - name: Display every failing suite's log
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path .adaptive-validation/summary.json) {
+            $rows=@(Get-Content .adaptive-validation/summary.json -Raw | ConvertFrom-Json)
+            foreach ($row in $rows | Where-Object exit_code -ne 0) {
+              Write-Host "FAILED SUITE: $($row.suite)"
+              Get-Content -LiteralPath (Join-Path .adaptive-validation ($row.suite+'.log'))
+            }
+          }
       - name: Preserve regression logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
