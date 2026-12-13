@@ -55,6 +55,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
           python -m pip install Licences/rbsync-source.zip
           if ($LASTEXITCODE -ne 0) { throw 'Bundled engine installation failed' }
+      - name: Exercise actual pinned engines on synthetic Rekordbox database
+        shell: pwsh
+        run: python Tests/test_rekord_copy_checks.py
       - name: Run existing source and GUI suites without creating an installer
         shell: pwsh
         run: python Tests/run_local.py --gui --output .adaptive-validation
