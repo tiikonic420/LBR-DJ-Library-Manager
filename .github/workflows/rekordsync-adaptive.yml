@@ -1,0 +1,26 @@
+name: RekordSync adaptive source tests
+on:
+  push:
+    branches:
+      - feature/rekordsync-6-adaptive-engine
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adaptive:
+    strategy:
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Syntax validation
+        run: python -m compileall -q Sources_application Tests
+      - name: Adaptive unit tests (synthetic data only)
+        run: python Tests/test_rekord_compatibility.py
