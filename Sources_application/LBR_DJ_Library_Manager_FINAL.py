@@ -15,7 +15,7 @@ from dashboard import Dashboard
 from release_info import VERSION
 
 ALPHA_PILOT=os.environ.get('LBR_ALPHA_PILOT')=='1'
-PROFILE='LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager-Candidates'
+PROFILE=('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if ALPHA_PILOT else 'LBR-DJ-Library-Manager-Candidates'
 core.CONFIG=Path(os.getenv('APPDATA',str(Path.home())))/PROFILE/'interface.json'
 CONFIG=core.CONFIG
 ENGINES['TagStudio']=('tag_studio','Tag Studio','Tags, pochettes et renommage','1.6 intégré','Green')
@@ -221,7 +221,7 @@ class LBRManager(core.LBRManager):
             self.hub.ui(messagebox.showinfo,'Diagnostic installation','Rapport enregistré :\n'+str(path),parent=self)
         self.hub.run('Manager','Diagnostic installation',job)
     def open_logs(self):
-        path=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/('LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'
+        path=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/(('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'
         path.mkdir(parents=True,exist_ok=True)
         if os.name=='nt':os.startfile(str(path))
     def open_guide(self):
@@ -409,7 +409,7 @@ class LBRManager(core.LBRManager):
             self.metric_snapshot=None
     def report_task_error(self,owner,title,details):
         from datetime import datetime
-        log=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/('LBR-PERFORMANCE-3-Alpha1' if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'/'tasks.log';log.parent.mkdir(parents=True,exist_ok=True)
+        log=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/(('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'/'tasks.log';log.parent.mkdir(parents=True,exist_ok=True)
         if log.exists() and log.stat().st_size>3*1024*1024:log.replace(log.with_suffix('.previous.log'))
         with log.open('a',encoding='utf-8') as f:f.write(f'\n{datetime.now().isoformat()} {owner} / {title}\n{details}\n')
         messagebox.showerror('Traitement interrompu','Une erreur est survenue. Consulte le journal :\n'+str(log),parent=self)

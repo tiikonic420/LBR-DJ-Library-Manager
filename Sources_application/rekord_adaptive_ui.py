@@ -9,6 +9,24 @@ import os
 from pathlib import Path
 
 
+def run_batch(module, operation, items, removals, receipt=None):
+    python = module.bundled_python()
+    if not python:
+        raise RuntimeError("Le moteur Python privé de LBR est requis.")
+    script = Path(module.__file__).resolve().parents[1] / "rekord_batch_sync.py"
+    payload = {"items": items, "removals": removals, "receipt": receipt}
+    options = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   input=json.dumps(payload, ensure_ascii=True))
+    if operation == "prepare":
+        options["timeout"] = 1800
+    result = module.run_process([str(python), "-E", "-s", "-B", str(script), operation,
+                                 "--db", str(module.master_db_path())], **options)
+    report = json.loads(result.stdout)
+    if result.returncode or "error" in report:
+        raise RuntimeError(report.get("error", "Opération non vérifiée"))
+    return report
+
+
 def run_probe(module, *, write=False, history=None):
     python = module.bundled_python()
     if not python:
@@ -192,11 +210,84 @@ def install(module, workspace):
 
     module.App.compatibility_sync = compatibility_sync
 
+    def batch_sync(controller):
+        def work():
+            try:
+                if module.rb_running() or getattr(controller, "_rb_read_failed", True):
+                    raise RuntimeError("Ferme Rekordbox puis actualise les playlists.")
+                kind, target = controller.selected_rb_target()
+                if kind not in ("playlist", "folder") or not target:
+                    raise RuntimeError("Sélectionne une playlist ou un dossier existant.")
+                if controller.remove_from_collection.get():
+                    raise RuntimeError("Retrait de la Collection interdit.")
+                removals = bool(controller.remove_from_playlists.get())
+                made = controller.generate()
+                if not 1 <= len(made) <= 10:
+                    raise RuntimeError("Sélectionne de 1 à 10 playlists existantes.")
+                items = [{"target": controller.playlist_arg(d.name), "m3u": str(m)}
+                         for d, m, _ in made]
+                controller.status.set("Qualification et simulation du lot sur copie…")
+                receipt = run_batch(module, "prepare", items, removals)
+                lines = []
+                changes = False
+                for entry in receipt["expected"]["playlists"]:
+                    preview = entry["preview"]
+                    sig = preview["signature"]
+                    add, remove = preview["add_titles"], preview["remove_titles"]
+                    changes = changes or bool(add or remove or sig["reorder"])
+                    lines.append(sig["playlist_path"] + " : +" + str(len(add)) + " / -" + str(len(remove))
+                                 + " ; " + str(len(sig["desired"])) + " titres"
+                                 + (" ; ordre modifié" if sig["reorder"] else ""))
+                    controller.append(lines[-1])
+                    for label, titles in (("Ajout", add), ("Retrait", remove)):
+                        for title in titles[:50]:
+                            controller.append("  " + label + " : " + title)
+                if not changes:
+                    controller.status.set("Toutes les playlists sont déjà à jour.")
+                    return
+                detail = ("Rekordbox " + str(receipt["identity"].get("installed_version"))
+                          + " / bibliothèque " + receipt["identity"]["version"] + "\n\n"
+                          + "\n".join(lines)
+                          + "\n\nTest sur copie réussi. Une sauvegarde vérifiée sera créée. "
+                            "Le lot écrit playlist par playlist ; un échec peut laisser un lot partiel. "
+                            "Aucun retrait de la Collection. Confirmer les écritures réelles ?")
+                if not module.messagebox.askyesno("RekordSync — lot adaptatif", detail):
+                    controller.status.set("Lot annulé")
+                    return
+                if (controller.selected_rb_target() != (kind, target)
+                        or controller.remove_from_collection.get()
+                        or bool(controller.remove_from_playlists.get()) != removals):
+                    raise RuntimeError("Sélection modifiée ; relance le test.")
+                controller.status.set("Sauvegarde et synchronisation du lot…")
+                result = run_batch(module, "commit", items, removals, receipt)
+                if result.get("success") is not True:
+                    raise RuntimeError("Lot non vérifié")
+                for d, _, _ in made:
+                    iid = controller.rows.get(d.name)
+                    if iid:
+                        controller.tree.set(iid, "state", "Synchronisée et vérifiée")
+                controller.append("Sauvegarde : " + result["backup"])
+                controller.append("Journal : " + result["journal"])
+                controller.status.set(str(len(result["playlists"])) + " playlist(s) vérifiée(s)")
+                module.messagebox.showinfo("Lot adaptatif", controller.status.get()
+                    + "\nSauvegarde : " + result["backup"] + "\nTeste la lecture et l’USB.")
+            except Exception as exc:
+                controller.status.set("Lot interrompu")
+                controller.append("\nADAPTATIF : " + str(exc))
+                module.messagebox.showerror("Lot adaptatif", str(exc))
+        return hub.run("RekordSync", "Synchronisation adaptative du lot", work)
+
+    if os.environ.get("LBR_ALPHA_PILOT") == "1" and os.environ.get("LBR_ALPHA_VERSION") == "2":
+        module.App.compatibility_sync = batch_sync
+
     if os.environ.get("LBR_ALPHA_PILOT") == "1":
         def alpha_disabled(*args, **kwargs):
-            module.messagebox.showinfo("Alpha 1", "Action hors périmètre : utilise Sync adaptative (1 playlist).")
+            module.messagebox.showinfo("Alpha", "Action hors périmètre : utilise la synchronisation adaptative.")
         for name in ("import_collection", "apply_all", "sync_one_click", "delete_selected_target", "install"):
             setattr(module.App, name, alpha_disabled)
+        if os.environ.get("LBR_ALPHA_VERSION") == "2":
+            module.App.sync_one_click = batch_sync
+            module.App.apply_all = batch_sync
 
     # Refuse before any direct pyrekordbox mutation, including automatic
     # creation/import/cleanup in the one-click workflow.

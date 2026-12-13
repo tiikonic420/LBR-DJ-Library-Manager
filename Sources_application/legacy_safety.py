@@ -137,6 +137,12 @@ def install(key, module, workspace):
     elif key == 'RekordSync':
         from rekord_adaptive_ui import install as install_adaptive, require_write
         install_adaptive(module, workspace)
+        import os
+        if os.environ.get("LBR_ALPHA_PILOT") == "1" and os.environ.get("LBR_ALPHA_VERSION") == "2":
+            # The batch engine has its own verified backup and confirmation.
+            # Do not wrap its routed main button with the legacy write path.
+            module._lbr_safety = True
+            return
         original = module.backup_master_db
         def snapshot():
             workspace.checkpoint()

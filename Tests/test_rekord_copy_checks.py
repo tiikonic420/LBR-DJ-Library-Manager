@@ -152,6 +152,46 @@ class CopyChecks(unittest.TestCase):
                     commit(self.source, m3u, "Warm Up", False, receipt, **kw)
         self.assertEqual(fingerprint(self.source.parent), self.original)
 
+    def batch_fixture(self):
+        from rbsync.planner import build_plan
+        m3u, _, kw = self.local_preview()
+        with self.factory(str(self.source)) as lib:
+            tracks = [lib.track(str(i)).path for i in (4, 5)]
+            plan = build_plan("Alpha second", None, tracks, lib.collection(), [], create=True)
+            lib.apply(plan, reorder=True)
+            paths = [lib.track(str(i)).path for i in (5, 4, 6)]
+        self.original = fingerprint(self.source.parent)
+        second = self.root / "second.m3u8"
+        second.write_text("#EXTM3U\n" + "\n".join(paths) + "\n", encoding="utf-8")
+        return [{"target": "Warm Up", "m3u": str(m3u)},
+                {"target": "Alpha second", "m3u": str(second)}], kw
+
+    def test_batch_two_existing_playlists_verified(self):
+        from rekord_batch_sync import prepare_batch, commit_batch
+        import json
+        items, kw = self.batch_fixture()
+        receipt = prepare_batch(self.source, items, False, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            result = commit_batch(self.source, items, False, receipt, **kw)
+        self.assertEqual(result["playlists"], ["Warm Up", "Alpha second"])
+        self.assertEqual(fingerprint(Path(result["backup"])), self.original)
+        self.assertEqual(json.loads(Path(result["journal"]).read_text())["state"], "verified")
+        with self.factory(str(self.source)) as lib:
+            for name, ids in (("Warm Up", ["7","1","2"]), ("Alpha second", ["5","4","6"])):
+                self.assertEqual([str(s.ContentID) for s in lib._songs(lib.resolve(name).matches[0])], ids)
+
+    def test_batch_missing_target_and_changed_m3u_refused(self):
+        from rekord_batch_sync import prepare_batch, commit_batch
+        items, kw = self.batch_fixture()
+        with self.assertRaises(RuntimeError):
+            prepare_batch(self.source, [items[0], dict(items[1], target="Absent")], False, **kw)
+        receipt = prepare_batch(self.source, items, False, **kw)
+        Path(items[1]["m3u"]).write_text("#EXTM3U\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "contexte différent"):
+            commit_batch(self.source, items, False, receipt, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+
     def test_changed_source_refuses_stale_preview(self):
         m3u, receipt, kw = self.local_preview()
         xml = self.source.parent / "masterPlaylists6.xml"

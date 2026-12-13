@@ -27,7 +27,7 @@ def bounded_view(value, budget=None):
 class Workspace:
     def __init__(self, app):
         self.app = app
-        self.home = Path(os.getenv('LOCALAPPDATA', str(Path.home()))) / ('LBR-PERFORMANCE-3-Alpha1' if os.environ.get('LBR_ALPHA_PILOT') == '1' else 'LBR-DJ-Library-Manager-Candidates') / 'workspace'
+        self.home = Path(os.getenv('LOCALAPPDATA', str(Path.home()))) / (('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if os.environ.get('LBR_ALPHA_PILOT') == '1' else 'LBR-DJ-Library-Manager-Candidates') / 'workspace'
         self.config_path = self.home / 'config.json'
         try:
             self.config = json.loads(self.config_path.read_text(encoding='utf-8'))
