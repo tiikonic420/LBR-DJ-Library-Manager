@@ -1,0 +1,73 @@
+name: Audit Alpha packages
+on:
+  push:
+    branches: [security/alpha2-artifact-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch exact original artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16680674267/zip" > audit/alpha1.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16682007731/zip" > audit/alpha2.zip
+          cd audit
+          printf '%s  %s\n' 7889fc209219d2f69e098b5f0560f08be6c33a83a6064a0533bf1e0436da01c1 alpha1.zip 22846e095bc5c7ac5765b55c8146aaf7ae3b04eac623b7815081c34d35b08b34 alpha2.zip | sha256sum -c
+      - name: Inventory and compare without executing packages
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          root = pathlib.Path('audit')
+          manifests = {}
+          for label in ('alpha1', 'alpha2'):
+              with zipfile.ZipFile(root / (label + '.zip')) as z:
+                  entries = {}
+                  for i in z.infolist():
+                      if i.is_dir():
+                          continue
+                      with z.open(i) as f:
+                          h = hashlib.file_digest(f, 'sha256').hexdigest()
+                      if i.filename in entries:
+                          raise ValueError('Duplicate archive entry')
+                      entries[i.filename] = {'sha256': h, 'size': i.file_size}
+                  manifests[label] = entries
+          a,b = manifests.values()
+          result = {'added': sorted(b.keys()-a.keys()), 'removed': sorted(a.keys()-b.keys()), 'changed': sorted(k for k in a.keys() & b.keys() if a[k]!=b[k])}
+          (root/'comparison.json').write_text(json.dumps(result,indent=2))
+          (root/'manifests.json').write_text(json.dumps(manifests,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - name: Install antivirus and refresh official signatures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          clamscan --version
+      - name: Scan original archives
+        run: |
+          set +e
+          for label in alpha1 alpha2; do
+            clamscan --infected --alert-exceeds-max=yes --max-filesize=500M --max-scansize=1000M --max-files=100000 --max-recursion=30 --log="audit/$label-clamav.txt" "audit/$label.zip"
+            code=$?
+            echo "$label exit_code=$code" | tee -a audit/scan-status.txt
+          done
+          cat audit/scan-status.txt
+          grep -q '^alpha1 exit_code=0$' audit/scan-status.txt && grep -q '^alpha2 exit_code=0$' audit/scan-status.txt
+      - name: Publish audit evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-security-audit
+          path: |
+            audit/*.json
+            audit/*.txt
+          if-no-files-found: warn
