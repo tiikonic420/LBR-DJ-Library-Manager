@@ -124,6 +124,8 @@ def build_rekord(a):
         controls.insert(1,('Tester la compatibilité',a.compatibility_test))
     if hasattr(a,'compatibility_history'):
         controls.insert(2,('Historique compatibilité',a.compatibility_history))
+    if hasattr(a,'compatibility_sync'):
+        controls.insert(3,('Sync adaptative (1 playlist)',a.compatibility_sync))
     actions(tools,controls)
     a.log_toggle_btn=ttk.Button(tools,text='Journal technique ▼',command=a.toggle_log);a.log_toggle_btn.pack(anchor='w',pady=(5,0))
     # toggle_log inserts before this direct sibling.
