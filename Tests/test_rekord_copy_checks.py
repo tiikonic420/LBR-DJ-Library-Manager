@@ -132,12 +132,16 @@ class CopyChecks(unittest.TestCase):
 
     def test_forged_receipt_cannot_skip_general_qualification(self):
         m3u, receipt, kw = self.local_preview()
+        from rbsync import backup
         with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
-            with self.assertRaisesRegex(RuntimeError, "Qualification générale"):
-                commit(self.source, m3u, "Warm Up", False, receipt,
-                       **dict(kw, qualifier=lambda _: {"playlist_selftest_passed": False}))
+            with patch.object(backup, "create", wraps=backup.create) as create:
+                with self.assertRaisesRegex(RuntimeError, "Qualification générale"):
+                    commit(self.source, m3u, "Warm Up", False, receipt,
+                           **dict(kw, qualifier=lambda _: {"playlist_selftest_passed": False}))
+                create.assert_not_called()
         self.assertEqual(fingerprint(self.source.parent), self.original)
-        self.assertFalse((self.root / "backups").exists())
+        # Lock acquisition creates RBSYNC_HOME even if no backup is made.
+        self.assertFalse((self.root / "backups" / "backups").exists())
 
     def test_failed_backup_blocks_actual_write(self):
         from rbsync import backup
