@@ -135,6 +135,8 @@ def install(key, module, workspace):
             controller.populate()
         module.App.undo = undo
     elif key == 'RekordSync':
+        from rekord_adaptive_ui import install as install_adaptive, require_write
+        install_adaptive(module, workspace)
         original = module.backup_master_db
         def snapshot():
             workspace.checkpoint()
@@ -142,6 +144,9 @@ def install(key, module, workspace):
                 raise Conflict('Fermer Rekordbox avant la sauvegarde')
             db = module.master_db_path()
             paths = [db] + [Path(str(db) + suffix) for suffix in ('-wal', '-shm') if Path(str(db) + suffix).exists()]
+            xml = db.with_name('masterPlaylists6.xml')
+            if xml.is_file():
+                paths.append(xml)
             if not db.is_file():
                 raise FileNotFoundError(str(db))
             identifier = get_store().create(paths, 'Rekordbox master.db', workspace.checkpoint)
@@ -214,6 +219,7 @@ def install(key, module, workspace):
                 plan = rb_preview(controller, _name)
                 if not workspace.app.hub.ui(workspace.confirm_plan, plan):
                     return
+                require_write(module)
                 return _fn(controller, *args, **kwargs)
             setattr(module.App, name, functools.wraps(fn)(call))
     elif key == 'Serato':
