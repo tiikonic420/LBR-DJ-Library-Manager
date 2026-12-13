@@ -69,6 +69,10 @@ def save_history(path, report):
     rows = load_history(path)
     row = {key: report[key] for key in ("rekordbox_library_version", "rekordbox_installed_version",
            "playlist_selftest_passed", "components", "returncode") if key in report}
+    extended = report.get("extended_playlist_checks") or {}
+    row["extended_playlist_checks_passed"] = all(extended.get(k) is True for k in
+        ("creation_verified", "update_verified", "reorder_verified", "integrity_verified"))
+    row["schema_sha256"] = extended.get("schema_sha256")
     row.update(date=datetime.now(timezone.utc).isoformat(),
                live_write_authorized=False, usb_validated=False)
     rows = (rows + [row])[-HISTORY_LIMIT:]
@@ -133,7 +137,7 @@ def runtime_policy(db, running, version, tested, default_path, installed=None):
     return detected
 
 
-def probe(db, entry, running, version, timeout=600):
+def probe(db, entry, running, version, timeout=600, qualification=None):
     """Use a private source copy, then let upstream selftest copy it again."""
     db = Path(db).resolve(strict=True)
     if db.name != "master.db" or running():
@@ -157,9 +161,16 @@ def probe(db, entry, running, version, timeout=600):
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8",
                                   "RBSYNC_HOME": str(target / "rbsync-home")})
+        success = passed(result)
+        extended = None
+        if success and qualification is not None:
+            if running() or fingerprint(directory) != before or fingerprint(target) != before:
+                raise RuntimeError("Bibliothèque ou copie modifiée avant qualification")
+            extended = qualification(target / "master.db", live_source=db)
         if running() or fingerprint(directory) != before or version(directory) != detected:
             raise RuntimeError("Bibliothèque modifiée pendant le test")
-        return {"rekordbox_library_version": detected, "playlist_selftest_passed": passed(result),
+        return {"rekordbox_library_version": detected, "playlist_selftest_passed": success,
+                "extended_playlist_checks": extended,
                 "live_write_authorized": False, "usb_validated": False,
                 "returncode": result.returncode, "output": result.stdout + result.stderr}
 
@@ -189,14 +200,17 @@ def main():
             print(json.dumps({"rekordbox_library_version": detected,
                               "upstream_write_allowed": True}))
             return 0
+        from rbsync_entry import install_windows_close_fix
+        from rekord_copy_checks import qualify_copy
+        install_windows_close_fix()
         report = probe(args.db, Path(__file__).with_name("rbsync_entry.py"),
-                       rekordbox.is_running, config.rekordbox_version)
+                       rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
         report["components"] = components
         report["rekordbox_installed_version"] = actual
         if args.history:
             save_history(args.history, report)
         print(json.dumps(report, ensure_ascii=True, indent=2))
-        return 0 if report["playlist_selftest_passed"] else 1
+        return 0 if report["playlist_selftest_passed"] and report["extended_playlist_checks"] else 1
     except Exception as exc:
         print(json.dumps({"error": str(exc), "live_write_authorized": False}))
         return 1
