@@ -35,6 +35,33 @@ def run_probe(module, *, write=False, history=None):
     return report
 
 
+def run_local(module, operation, m3u, target, allow_removals, receipt=None):
+    python = module.bundled_python()
+    if not python:
+        raise RuntimeError("Le moteur Python privé de LBR est requis.")
+    script = Path(module.__file__).resolve().parents[1] / "rekord_local_sync.py"
+    args = [str(python), str(script), operation, "--db", str(module.master_db_path()),
+            "--m3u", str(m3u), "--playlist", target]
+    if allow_removals:
+        args.append("--allow-removals")
+    options = dict(capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if operation == "prepare":
+        options["timeout"] = 900
+    else:
+        # Never kill a process in the middle of a database write.
+        options["input"] = json.dumps(receipt, ensure_ascii=True)
+    result = module.run_process(args, **options)
+    try:
+        report = json.loads(result.stdout)
+        if not isinstance(report, dict):
+            raise ValueError("not a report")
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("Rapport du moteur invalide ; vérifier la bibliothèque avant de continuer.") from exc
+    if result.returncode or "error" in report:
+        raise RuntimeError(report.get("error", "Opération non vérifiée."))
+    return report
+
+
 def require_write(module):
     report = run_probe(module, write=True)
     if report.get("upstream_write_allowed") is not True:
@@ -94,6 +121,72 @@ def install(module, workspace):
             module.messagebox.showerror("Historique de compatibilité", str(exc))
 
     module.App.compatibility_history = compatibility_history
+
+    def compatibility_sync(controller):
+        def work():
+            try:
+                if module.rb_running():
+                    raise RuntimeError("Ferme complètement Rekordbox avant le test.")
+                if getattr(controller, "_rb_read_failed", True):
+                    raise RuntimeError("Actualise la liste des playlists avant de continuer.")
+                kind, target = controller.selected_rb_target()
+                if kind != "playlist" or not target:
+                    raise RuntimeError("Sélectionne une playlist Rekordbox existante, pas un dossier.")
+                if controller.remove_from_collection.get():
+                    raise RuntimeError("Le retrait de la Collection est interdit dans ce mode.")
+                allow_removals = bool(controller.remove_from_playlists.get())
+                made = controller.generate()
+                if len(made) != 1:
+                    raise RuntimeError("Une seule playlist doit être sélectionnée.")
+                _, m3u, _ = made[0]
+                controller.status.set("Qualification du moteur et test de la playlist sur copie…")
+                receipt = run_local(module, "prepare", m3u, target, allow_removals)
+                preview = receipt["exercise"]["preview"]
+                signature = preview["signature"]
+                add, remove = preview["add_titles"], preview["remove_titles"]
+                controller.append("\n=== APERÇU ADAPTATIF : " + target + " ===")
+                for label, titles in (("Ajouts", add), ("Retraits de la playlist", remove)):
+                    controller.append(label + " : " + str(len(titles)))
+                    for title in titles[:50]:
+                        controller.append("  • " + title)
+                    if len(titles) > 50:
+                        controller.append("  … " + str(len(titles) - 50) + " autre(s)")
+                if not add and not remove and not signature["reorder"]:
+                    controller.status.set("Playlist déjà à jour • test réussi")
+                    module.messagebox.showinfo("Mode adaptatif", "La playlist est déjà à jour.")
+                    return
+                detail = ("Rekordbox " + receipt["identity"]["version"] + "\n" + target
+                          + "\n\nMorceaux après synchronisation : " + str(len(signature["desired"]))
+                          + "\nAjouts : " + str(len(add)) + "\nRetraits de cette playlist : " + str(len(remove))
+                          + "\nOrdre : celui du dossier source.\n\n"
+                          "Le test sur copie a réussi. Une sauvegarde vérifiée sera créée. "
+                          "Aucun morceau ne sera retiré de la Collection. "
+                          "La compatibilité USB n’est pas validée.\n\n"
+                          "Appliquer uniquement cette playlist (mode expérimental) ?")
+                controller.status.set("Aperçu adaptatif prêt • confirmation requise")
+                if not module.messagebox.askyesno("RekordSync — mode adaptatif", detail):
+                    controller.status.set("Synchronisation adaptative annulée")
+                    return
+                if (controller.selected_rb_target() != (kind, target)
+                        or controller.remove_from_collection.get()
+                        or bool(controller.remove_from_playlists.get()) != allow_removals):
+                    raise RuntimeError("La sélection a changé ; relancer le test.")
+                controller.status.set("Sauvegarde et synchronisation de la playlist validée…")
+                result = run_local(module, "commit", m3u, target, allow_removals, receipt)
+                if result.get("success") is not True:
+                    raise RuntimeError("Écriture non vérifiée.")
+                controller.append("Sauvegarde vérifiée : " + result["backup"])
+                controller.status.set("Playlist synchronisée et vérifiée • USB non testé")
+                module.messagebox.showinfo("Mode adaptatif", "Playlist vérifiée : " + target
+                    + "\nSauvegarde : " + result["backup"]
+                    + "\n\nTeste la lecture et l’export USB dans Rekordbox.")
+            except Exception as exc:
+                controller.status.set("Mode adaptatif interrompu")
+                controller.append("\nADAPTATIF : " + str(exc))
+                module.messagebox.showerror("Mode adaptatif", str(exc))
+        return hub.run("RekordSync", "Synchronisation adaptative", work)
+
+    module.App.compatibility_sync = compatibility_sync
 
     # Refuse before any direct pyrekordbox mutation, including automatic
     # creation/import/cleanup in the one-click workflow.
