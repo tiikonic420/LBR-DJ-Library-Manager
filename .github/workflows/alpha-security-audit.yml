@@ -9,7 +9,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Fetch exact original artifacts
         env:
@@ -24,26 +24,46 @@ jobs:
       - name: Inventory and compare without executing packages
         run: |
           python - <<'PY'
-          import hashlib, json, pathlib, zipfile
+          import hashlib, json, pathlib, zipfile, shutil, stat
           root = pathlib.Path('audit')
           manifests = {}
           for label in ('alpha1', 'alpha2'):
+              dest = root / 'extracted' / label
+              dest.mkdir(parents=True)
               with zipfile.ZipFile(root / (label + '.zip')) as z:
+                  if sum(i.file_size for i in z.infolist()) > 1_500_000_000:
+                      raise ValueError('Archive size limit exceeded')
                   entries = {}
+                  seen = set()
                   for i in z.infolist():
+                      p = pathlib.PurePosixPath(i.filename)
+                      if (p.is_absolute() or '..' in p.parts or '\\' in i.filename or ':' in i.filename
+                          or stat.S_ISLNK(i.external_attr >> 16)):
+                          raise ValueError('Unsafe archive entry: ' + i.filename)
                       if i.is_dir():
                           continue
-                      with z.open(i) as f:
-                          h = hashlib.file_digest(f, 'sha256').hexdigest()
-                      if i.filename in entries:
+                      key = str(p).casefold()
+                      if key in seen:
                           raise ValueError('Duplicate archive entry')
+                      seen.add(key)
+                      target = dest.joinpath(*p.parts)
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(i) as src, target.open('xb') as dst:
+                          shutil.copyfileobj(src, dst)
+                      with target.open('rb') as f:
+                          h = hashlib.file_digest(f, 'sha256').hexdigest()
                       entries[i.filename] = {'sha256': h, 'size': i.file_size}
                   manifests[label] = entries
           a,b = manifests.values()
           result = {'added': sorted(b.keys()-a.keys()), 'removed': sorted(a.keys()-b.keys()), 'changed': sorted(k for k in a.keys() & b.keys() if a[k]!=b[k])}
           (root/'comparison.json').write_text(json.dumps(result,indent=2))
           (root/'manifests.json').write_text(json.dumps(manifests,indent=2))
-          print(json.dumps(result,indent=2))
+          binary = {'.exe','.dll','.pyd','.sys','.msi','.scr','.com'}
+          result['binary_changes'] = [p for k in ('added','removed','changed') for p in result[k]
+                                      if pathlib.PurePosixPath(p).suffix.lower() in binary]
+          (root/'comparison.json').write_text(json.dumps(result,indent=2))
+          print('Counts:', {k: len(v) for k,v in result.items()})
+          print('Native binary changes:', json.dumps(result['binary_changes']))
           PY
       - name: Install antivirus and refresh official signatures
         run: |
@@ -52,19 +72,25 @@ jobs:
           sudo systemctl stop clamav-freshclam || true
           sudo freshclam
           clamscan --version
-      - name: Scan original archives
+      - name: Scan every extracted file and the original archives
         run: |
-          set +e
+          set -uo pipefail
+          failed=0
           for label in alpha1 alpha2; do
-            clamscan --infected --alert-exceeds-max=yes --max-filesize=500M --max-scansize=1000M --max-files=100000 --max-recursion=30 --log="audit/$label-clamav.txt" "audit/$label.zip"
-            code=$?
-            echo "$label exit_code=$code" | tee -a audit/scan-status.txt
+            for scope in extracted archive; do
+              if [ "$scope" = extracted ]; then target="audit/extracted/$label"; else target="audit/$label.zip"; fi
+              clamscan --recursive --infected --alert-exceeds-max=yes --alert-encrypted=yes --max-scantime=900000 --max-filesize=500M --max-scansize=1500M --max-files=100000 --max-recursion=30 --max-dir-recursion=100 --log="audit/$label-$scope-clamav.txt" "$target"
+              code=$?
+              echo "$label $scope exit_code=$code" | tee -a audit/scan-status.txt
+              if [ "$code" -ne 0 ]; then failed=1; fi
+              if grep -Eiq '(^|[[:space:]])(ERROR|WARNING):|Heuristics.Limits.Exceeded' "audit/$label-$scope-clamav.txt"; then failed=1; fi
+            done
           done
           cat audit/scan-status.txt
-          grep -q '^alpha1 exit_code=0$' audit/scan-status.txt && grep -q '^alpha2 exit_code=0$' audit/scan-status.txt
+          exit "$failed"
       - name: Publish audit evidence only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: alpha-security-audit
           path: |
