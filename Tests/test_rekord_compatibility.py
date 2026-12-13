@@ -110,6 +110,17 @@ class CompatibilityTests(unittest.TestCase):
         for value in ("7.3", "7.3.0.1", "7.3.0 beta", None):
             self.assertIsNone(compat.normalized_version(value))
 
+    def test_product_build_suffix_corrobated_by_file_version(self):
+        self.assertEqual(compat.resolve_executable_versions("7.3.0", "7.3.0.0379", "7.3.0.0"), "7.3.0")
+        for values in (
+            ("7.2.19", "7.3.0.0379", "7.3.0.0"),
+            ("7.3.0", "7.3.0.0379", "7.2.19.0"),
+            ("7.3.0", "7.3.0 beta", "7.3.0.0"),
+            ("7.3.0", "7.3.0.0379", None),
+        ):
+            with self.subTest(values=values):
+                self.assertIsNone(compat.resolve_executable_versions(*values))
+
     def test_runtime_guard_requires_positive_policy(self):
         with patch.object(ui, "run_probe", return_value={"playlist_selftest_passed": True}):
             with self.assertRaises(RuntimeError):

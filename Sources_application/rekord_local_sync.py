@@ -18,7 +18,7 @@ import time
 import unicodedata
 
 from rekord_compatibility import (FILES, PINNED_COMPONENTS, fingerprint,
-                                  installed_version, normalized_version, probe)
+                                  installed_version_evidence, normalized_version, probe)
 from rekord_copy_checks import capture, qualify_copy
 
 
@@ -38,7 +38,8 @@ def runtime_identity(db):
     if not default or db != Path(default).resolve(strict=True):
         raise RuntimeError("La bibliothèque du moteur ne correspond pas à master.db")
     version = config.rekordbox_version(db.parent)
-    if not version or normalized_version(version) != version or installed_version() != version:
+    evidence = installed_version_evidence()
+    if not version or normalized_version(version) != version or evidence["version"] != version:
         raise RuntimeError("Versions de l’exécutable et de la bibliothèque différentes ou inconnues")
     components = {name: metadata.version(name) for name in PINNED_COMPONENTS}
     if components != PINNED_COMPONENTS or rbsync.__version__ != "0.2.0":
@@ -64,7 +65,8 @@ def runtime_identity(db):
     for name in ("rekord_local_sync.py", "rekord_copy_checks.py",
                  "rekord_compatibility.py", "rbsync_entry.py"):
         digest.update((name + sha(Path(__file__).with_name(name))).encode("ascii"))
-    return {"version": version, "components": components, "engine_sha256": digest.hexdigest()}
+    return {"version": version, "components": components, "engine_sha256": digest.hexdigest(),
+            "product_version": evidence["product_version"], "file_version": evidence["file_version"]}
 
 
 def assert_source(db, expected, running):

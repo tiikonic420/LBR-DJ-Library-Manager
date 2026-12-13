@@ -96,27 +96,63 @@ def normalized_version(value):
     return match.group(1) if match else None
 
 
-def installed_version():
-    """Verify version metadata on the actual exe identified by pyrekordbox."""
-    if os.name != "nt":
+def resolve_executable_versions(configured, product, file):
+    """Corroborate the release with config and FileVersion; retain the product build."""
+    configured = normalized_version(configured)
+    file_release = normalized_version(file)
+    product_match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:\.\d+)?", str(product or "").strip())
+    if not configured or not file_release or not product_match:
         return None
+    return configured if configured == file_release == product_match.group(1) else None
+
+
+def installed_version_evidence():
+    """Read both PE version fields on the exact exe selected by pyrekordbox."""
+    evidence = {"version": None, "configured_version": None,
+                "product_version": None, "file_version": None,
+                "status": "unavailable"}
+    if os.name != "nt":
+        return evidence
     from pyrekordbox.config import get_config
     info = get_config("rekordbox7") or {}
     folder = info.get("install_dir")
     configured = normalized_version(info.get("version"))
+    evidence["configured_version"] = configured
     if not folder or not configured:
-        return None
+        evidence["status"] = "configuration_missing"
+        return evidence
     exe = Path(folder) / "rekordbox.exe"
     if not exe.is_file():
-        return None
+        evidence["status"] = "executable_missing"
+        return evidence
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-         "(Get-Item -LiteralPath $env:LBR_RB_EXE -ErrorAction Stop).VersionInfo.ProductVersion"],
+         "$v=(Get-Item -LiteralPath $env:LBR_RB_EXE -ErrorAction Stop).VersionInfo; "
+         "@{product_version=$v.ProductVersion;file_version=$v.FileVersion} | ConvertTo-Json -Compress"],
         env={**os.environ, "LBR_RB_EXE": str(exe)},
         capture_output=True, text=True, timeout=15,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    actual = normalized_version(result.stdout) if result.returncode == 0 else None
-    return actual if actual == configured else None
+    if result.returncode != 0:
+        evidence["status"] = "metadata_read_failed"
+        return evidence
+    try:
+        values = json.loads(result.stdout)
+        if not isinstance(values, dict):
+            raise ValueError("metadata not a dictionary")
+        for field in ("product_version", "file_version"):
+            value = values.get(field)
+            evidence[field] = value.strip() if isinstance(value, str) else None
+    except (ValueError, TypeError):
+        evidence["status"] = "metadata_invalid"
+        return evidence
+    evidence["version"] = resolve_executable_versions(
+        configured, evidence["product_version"], evidence["file_version"])
+    evidence["status"] = "verified" if evidence["version"] else "metadata_mismatch"
+    return evidence
+
+
+def installed_version():
+    return installed_version_evidence()["version"]
 
 
 def runtime_policy(db, running, version, tested, default_path, installed=None):
@@ -190,9 +226,10 @@ def main():
         # A diagnostic can still run when installed-version metadata is missing.
         # The write policy must fail closed in that case.
         try:
-            actual = installed_version()
+            evidence = installed_version_evidence()
         except (OSError, ValueError, subprocess.SubprocessError):
-            actual = None
+            evidence = {"version": None, "status": "metadata_read_failed"}
+        actual = evidence["version"]
         if args.write_policy:
             detected = runtime_policy(args.db, rekordbox.is_running,
                                       config.rekordbox_version, config.is_tested,
@@ -207,6 +244,8 @@ def main():
                        rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
         report["components"] = components
         report["rekordbox_installed_version"] = actual
+        report["rekordbox_executable_evidence"] = evidence
+        report["rekordbox_versions_match"] = actual is not None and actual == report["rekordbox_library_version"]
         if args.history:
             save_history(args.history, report)
         print(json.dumps(report, ensure_ascii=True, indent=2))
