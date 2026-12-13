@@ -27,6 +27,9 @@ CHECKS = (
     "restore latest backup undoes the reorder",
 )
 HISTORY_LIMIT = 40
+PINNED_COMPONENTS = {"rekordbox-playlist-sync": "0.2.0",
+                     "pyrekordbox": "0.4.4", "SQLAlchemy": "2.0.44",
+                     "sqlcipher3-wheels": "0.5.7"}
 
 
 def fingerprint(directory):
@@ -64,7 +67,7 @@ def save_history(path, report):
     """Bounded atomic diagnostic history; it is never an authorization store."""
     path = Path(path)
     rows = load_history(path)
-    row = {key: report[key] for key in ("rekordbox_library_version",
+    row = {key: report[key] for key in ("rekordbox_library_version", "rekordbox_installed_version",
            "playlist_selftest_passed", "components", "returncode") if key in report}
     row.update(date=datetime.now(timezone.utc).isoformat(),
                live_write_authorized=False, usb_validated=False)
@@ -82,7 +85,37 @@ def save_history(path, report):
             os.unlink(temp)
 
 
-def runtime_policy(db, running, version, tested, default_path):
+def normalized_version(value):
+    """Allow a Windows four-component version only when its final component is zero."""
+    value = str(value or "").strip()
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:\.0)?", value)
+    return match.group(1) if match else None
+
+
+def installed_version():
+    """Verify version metadata on the actual exe identified by pyrekordbox."""
+    if os.name != "nt":
+        return None
+    from pyrekordbox.config import get_config
+    info = get_config("rekordbox7") or {}
+    folder = info.get("install_dir")
+    configured = normalized_version(info.get("version"))
+    if not folder or not configured:
+        return None
+    exe = Path(folder) / "rekordbox.exe"
+    if not exe.is_file():
+        return None
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+         "(Get-Item -LiteralPath $env:LBR_RB_EXE -ErrorAction Stop).VersionInfo.ProductVersion"],
+        env={**os.environ, "LBR_RB_EXE": str(exe)},
+        capture_output=True, text=True, timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    actual = normalized_version(result.stdout) if result.returncode == 0 else None
+    return actual if actual == configured else None
+
+
+def runtime_policy(db, running, version, tested, default_path, installed=None):
     """Conservative gate for normal writes; local probe reports grant no access."""
     db = Path(db).resolve(strict=True)
     if running():
@@ -92,6 +125,8 @@ def runtime_policy(db, running, version, tested, default_path):
     detected = version(db.parent)
     if not detected or not re.fullmatch(r"\d+\.\d+\.\d+", detected):
         raise RuntimeError("Version de bibliothèque inconnue")
+    if installed != detected:
+        raise RuntimeError("Version de l’exécutable et de la bibliothèque différentes ou inconnues")
     if not tested(detected):
         raise RuntimeError(f"Rekordbox {detected} non validé pour les écritures. "
                            "Le test local est informatif pour ce jalon.")
@@ -138,19 +173,26 @@ def main():
     args = parser.parse_args()
     try:
         import rbsync
-        if rbsync.__version__ != "0.2.0":
-            raise RuntimeError("Version rbsync non qualifiée par ce jalon")
+        components = {name: metadata.version(name) for name in PINNED_COMPONENTS}
+        if components != PINNED_COMPONENTS or rbsync.__version__ != "0.2.0":
+            raise RuntimeError("Versions des dépendances non qualifiées par ce jalon")
+        # A diagnostic can still run when installed-version metadata is missing.
+        # The write policy must fail closed in that case.
+        try:
+            actual = installed_version()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            actual = None
         if args.write_policy:
             detected = runtime_policy(args.db, rekordbox.is_running,
                                       config.rekordbox_version, config.is_tested,
-                                      rekordbox.default_db_path())
+                                      rekordbox.default_db_path(), actual)
             print(json.dumps({"rekordbox_library_version": detected,
                               "upstream_write_allowed": True}))
             return 0
         report = probe(args.db, Path(__file__).with_name("rbsync_entry.py"),
                        rekordbox.is_running, config.rekordbox_version)
-        report["components"] = {name: metadata.version(name) for name in
-                                ("rekordbox-playlist-sync", "pyrekordbox", "SQLAlchemy")}
+        report["components"] = components
+        report["rekordbox_installed_version"] = actual
         if args.history:
             save_history(args.history, report)
         print(json.dumps(report, ensure_ascii=True, indent=2))
