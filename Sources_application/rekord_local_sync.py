@@ -52,7 +52,10 @@ def runtime_identity(db):
         if not files:
             raise RuntimeError("Inventaire du moteur incomplet : " + name)
         for file in sorted(files, key=str):
-            if file.suffix in (".pyc", ".pyo") or "__pycache__" in file.parts:
+            # The bundled runtime does not include venv entry-point scripts
+            # recorded outside site-packages; they are not used by this engine.
+            if (file.suffix in (".pyc", ".pyo") or "__pycache__" in file.parts
+                    or ".." in file.parts or file.is_absolute()):
                 continue
             path = Path(dist.locate_file(file))
             if not path.is_file():
