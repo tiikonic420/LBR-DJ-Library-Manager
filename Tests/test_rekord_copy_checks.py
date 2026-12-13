@@ -4,6 +4,7 @@ The fixture is loaded directly from the existing MIT-licensed source archive
 (Licences/rbsync-MIT.txt). No production data or installed Rekordbox is used.
 """
 import gc
+import os
 import importlib.util
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Sources_application"))
 from rekord_copy_checks import qualify_copy, digest_rows
 from rekord_compatibility import fingerprint
+from rekord_local_sync import prepare, commit, private_copy
 from rbsync import rekordbox
 from rbsync_entry import install_windows_close_fix
 import pyrekordbox.db6.database as rbdb
@@ -83,6 +85,70 @@ class CopyChecks(unittest.TestCase):
     def test_digest_tracks_values_and_not_only_row_counts(self):
         self.assertNotEqual(digest_rows([("a", 1, b"x")]), digest_rows([("a", 2, b"x")]))
         self.assertNotEqual(digest_rows([("a", 1, b"x")]), digest_rows([("a", 1, b"y")]))
+
+
+    def local_preview(self):
+        m3u = self.root / "desired.m3u8"
+        with self.factory(str(self.source)) as lib:
+            paths = [lib.track(str(i)).path for i in (7, 1, 2)]
+        m3u.write_text("#EXTM3U\n" + "\n".join(paths) + "\n", encoding="utf-8")
+        identity = {"version": "7.3.0", "engine_sha256": "synthetic", "components": {}}
+        running = lambda: False
+        def qualifier(db):
+            original = fingerprint(db.parent)
+            with private_copy(db, original, running) as copy:
+                extended = qualify_copy(copy, live_source=db, library_factory=self.factory,
+                                         running=running)
+            return {"playlist_selftest_passed": True, "rekordbox_library_version": "7.3.0",
+                    "extended_playlist_checks": extended}
+        kw = dict(identity=identity, factory=self.factory, running=running)
+        receipt = prepare(self.source, m3u, "Warm Up", False, qualifier=qualifier, **kw)
+        return m3u, receipt, kw
+
+    def test_adaptive_preview_then_exact_single_playlist_write(self):
+        m3u, receipt, kw = self.local_preview()
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertEqual(receipt["exercise"]["preview"]["signature"]["desired"], ["7", "1", "2"])
+        self.assertFalse(receipt["usb_validated"])
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            result = commit(self.source, m3u, "Warm Up", False, receipt, **kw)
+        self.assertTrue(result["success"])
+        self.assertEqual(fingerprint(Path(result["backup"])), self.original)
+        with self.factory(str(self.source)) as lib:
+            playlist = lib.resolve("Warm Up").matches[0]
+            self.assertEqual([str(s.ContentID) for s in lib._songs(playlist)], ["7", "1", "2"])
+
+    def test_stale_m3u_or_runtime_refuses_write(self):
+        m3u, receipt, kw = self.local_preview()
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            with self.assertRaisesRegex(RuntimeError, "contexte différent"):
+                commit(self.source, m3u, "Warm Up", False, receipt,
+                       **dict(kw, identity={"version": "7.3.1"}))
+            m3u.write_text("#EXTM3U\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "M3U a changé"):
+                commit(self.source, m3u, "Warm Up", False, receipt, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertFalse((self.root / "backups").exists())
+
+    def test_failed_backup_blocks_actual_write(self):
+        from rbsync import backup
+        m3u, receipt, kw = self.local_preview()
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            with patch.object(backup, "create", side_effect=PermissionError("backup failed")):
+                with self.assertRaises(PermissionError):
+                    commit(self.source, m3u, "Warm Up", False, receipt, **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+
+    def test_changed_source_refuses_stale_preview(self):
+        m3u, receipt, kw = self.local_preview()
+        xml = self.source.parent / "masterPlaylists6.xml"
+        xml.write_bytes(xml.read_bytes() + b"\n")
+        changed = fingerprint(self.source.parent)
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            with self.assertRaisesRegex(RuntimeError, "Bibliothèque modifiée"):
+                commit(self.source, m3u, "Warm Up", False, receipt, **kw)
+        self.assertEqual(fingerprint(self.source.parent), changed)
+        self.assertFalse((self.root / "backups").exists())
 
 
 if __name__ == "__main__":
