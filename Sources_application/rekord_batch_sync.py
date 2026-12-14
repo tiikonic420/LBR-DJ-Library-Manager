@@ -117,7 +117,7 @@ def require_no_interruption():
     if blocked:
         identifier, _, _ = blocked[0]
         raise RuntimeError("Lot précédent non résolu ou restauration interrompue : " + identifier
-                           + ". Ouvre le gestionnaire de sauvegardes.")
+                           + ". Ouvre « Sauvegardes adaptatives ».")
 
 
 def recovery_history():

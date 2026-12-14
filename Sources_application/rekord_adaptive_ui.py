@@ -313,7 +313,6 @@ def install(module, workspace):
                     module.messagebox.showerror("Sauvegardes adaptatives", str(exc))
             return hub.run("RekordSync", "Vérification des sauvegardes", work)
         module.App.adaptive_backup_history = backup_history
-        module.App.recovery_manager = os.environ.get("LBR_RECOVERY_ENGINE") == "1"
 
     if os.environ.get("LBR_ALPHA_PILOT") == "1":
         def alpha_disabled(*args, **kwargs):

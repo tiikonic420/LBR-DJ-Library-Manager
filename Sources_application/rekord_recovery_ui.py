@@ -261,6 +261,6 @@ def notify_startup(app, module):
             return
         if count:
             dialogs.showwarning("Récupération RekordSync",
-                                f"{count} opération(s) à examiner. Ouvre « Sauvegardes et récupération » "
+                                f"{count} opération(s) à examiner. Ouvre « Sauvegardes adaptatives » "
                                 "dans RekordSync pour consulter les étapes vérifiées.")
     app.hub.run("RekordSync", "Vérification des opérations précédentes", work, background=True)

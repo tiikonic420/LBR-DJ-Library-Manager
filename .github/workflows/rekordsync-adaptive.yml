@@ -124,7 +124,7 @@ jobs:
           Une sauvegarde verifiee et un journal sont crees. Un echec peut laisser un lot partiel.
           Un journal interrompu bloque les prochains lots. Inventaire SHA-256 dans Sauvegardes adaptatives.
           Les playlists et dossiers manquants peuvent etre crees.
-          Restauration controlee depuis Sauvegardes et recuperation.
+          Restauration controlee depuis Sauvegardes adaptatives.
           Aucun retablissement automatique. Utiliser uniquement une bibliotheque de test.
           Les autres modules et les ecritures historiques sont desactives pour ce pilote.
           USB, ANLZ et usage en prestation non valides. Ne pas utiliser sur le PC DJ principal.
