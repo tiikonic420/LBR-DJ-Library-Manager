@@ -2,24 +2,26 @@
 import re
 from pathlib import Path
 
-from mutagen import File as MutagenFile
+from mutagen import File as MutagenFile, MutagenError
 
 from rekord_copy_checks import capture
 from rekord_local_sync import exact_name, sha
 
 
-def first(tags, keys):
-    for k in keys:
-        v=tags.get(k) if tags else None
-        if v:
-            if isinstance(v,(list,tuple)): v=v[0] if v else ""
-            v=str(v).strip()
-            if v:return v
+def first_tag(tags, keys):
+    for key in keys:
+        value = tags.get(key)
+        if isinstance(value, (list, tuple)):
+            value = value[0] if value else ""
+        if value is not None and str(value).strip():
+            return str(value).strip()
     return ""
 
-def num(v):
-    m=re.search(r"\d+",str(v or ""))
-    return int(m.group()) if m else None
+
+def tag_number(value):
+    match = re.search(r"\d+", value)
+    return int(match.group()) if match else None
+
 
 def existing_or_add(getter, adder, name):
     if not name:
@@ -28,22 +30,22 @@ def existing_or_add(getter, adder, name):
     return existing if existing is not None else adder(name)
 
 
-def tags_for(p):
-    d={"title":p.stem,"artist":"","album":"","genre":"","year":None,"track":None,"comment":""}
+def tags_for(path):
     try:
-        audio=MutagenFile(str(p),easy=True)
-        tags=getattr(audio,"tags",None) if audio else None
-        if tags:
-            d["title"]=first(tags,("title",)) or p.stem
-            d["artist"]=first(tags,("artist","albumartist"))
-            d["album"]=first(tags,("album",))
-            d["genre"]=first(tags,("genre",))
-            d["year"]=num(first(tags,("date","year")))
-            d["track"]=num(first(tags,("tracknumber",)))
-            d["comment"]=first(tags,("comment","description"))
-    except Exception:
-        pass
-    return d
+        audio = MutagenFile(str(path), easy=True)
+        tags = audio.tags if audio is not None and audio.tags is not None else {}
+    except (OSError, ValueError, MutagenError):
+        tags = {}
+    return {
+        "title": first_tag(tags, ("title",)) or path.stem,
+        "artist": first_tag(tags, ("artist", "albumartist")),
+        "album": first_tag(tags, ("album",)),
+        "genre": first_tag(tags, ("genre",)),
+        "year": tag_number(first_tag(tags, ("date", "year"))),
+        "track": tag_number(first_tag(tags, ("tracknumber",))),
+        "comment": first_tag(tags, ("comment", "description")),
+    }
+
 
 def request_imports(lib, items, destination):
     from rbsync import m3u
@@ -133,7 +135,10 @@ def apply_imports(db, expected, factory, running):
             for tag, field in (("year", "ReleaseYear"), ("track", "TrackNo"), ("comment", "Commnt")):
                 if tags[tag]:
                     fields[field] = tags[tag]
-            track = database.add_content(str(source), **fields)
+            try:
+                track = database.add_content(str(source), **fields)
+            except (AttributeError, ValueError) as exc:
+                raise RuntimeError("Import impossible pour " + str(source) + " : " + str(exc)) from exc
             for tag, field in (("artist", "ArtistID"), ("album", "AlbumID"), ("genre", "GenreID")):
                 value = existing_or_add(getattr(database, "get_" + tag),
                                         getattr(database, "add_" + tag), tags[tag])

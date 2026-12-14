@@ -208,6 +208,12 @@ class CopyChecks(unittest.TestCase):
             self.assertEqual(len(receipt["imports"]["tracks"]), 1)
             self.assertEqual(len(receipt["imports"]["structure"]), 2)
             self.assertEqual(fingerprint(self.source.parent), self.original)
+            original_audio = track.read_bytes()
+            track.write_bytes(original_audio + b"changed")
+            with self.assertRaisesRegex(RuntimeError, "Aperçu modifié"):
+                commit_batch(self.source, items, False, receipt, destination="auto", **kw)
+            self.assertEqual(fingerprint(self.source.parent), self.original)
+            track.write_bytes(original_audio)
             result = commit_batch(self.source, items, False, receipt, destination="auto", **kw)
             second_preview = prepare_batch(self.source, items, False, destination="auto", **kw)
             self.assertEqual(second_preview["imports"], {"tracks": [], "structure": []})
