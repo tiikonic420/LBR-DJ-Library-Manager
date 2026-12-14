@@ -136,12 +136,12 @@ jobs:
           $ErrorActionPreference='Stop'
           $payload=(Resolve-Path .build-windows/payload).Path
           $evidence=(Resolve-Path .security-evidence).Path
-          function Inventory {
-            @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {
-              $_.FullName.Substring($payload.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+          function Inventory($root) {
+            @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
+              $_.FullName.Substring($root.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
             } | Sort-Object)
           }
-          $before=@(Inventory)
+          $before=@(Inventory $payload)
           if ($before.Count -lt 1000) { throw 'Candidate inventory unexpectedly small' }
           $before | Set-Content "$evidence/candidate-inventory.txt"
           $status=Get-MpComputerStatus
@@ -160,7 +160,7 @@ jobs:
           $log | Write-Host
           $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $start -or (($_.Resources -join ' ') -like "*$payload*") })
           ConvertTo-Json -InputObject $detections -Depth 8 | Set-Content "$evidence/defender-detections.json"
-          $after=@(Inventory)
+          $after=@(Inventory $payload)
           if ($code -ne 0 -or $detections.Count -gt 0 -or ($log -join ' ') -match '(?i)\bskipped\b' -or $before.Count -ne $after.Count -or @(Compare-Object $before $after -CaseSensitive).Count -ne 0) {throw 'Defender scan incomplete, detected a threat, or altered candidate'}
           'Candidate directory scan completed without reported detections; not a Google Safe Browsing clearance.' | Set-Content "$evidence/defender-result.txt"
           if ($env:LBR_UPLOAD_ALPHA21_PILOT -eq 'true') {
@@ -169,15 +169,22 @@ jobs:
             $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-2.1-Windows-x64.zip'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
             $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+            $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha21-zip-verification'
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extracted)
+            $zipInventory=@(Inventory $extracted)
+            if ($before.Count -ne $zipInventory.Count -or @(Compare-Object $before $zipInventory -CaseSensitive).Count -ne 0) { throw 'Extracted ZIP content differs from the qualified candidate' }
+            $zipInventory | Set-Content "$evidence/portable-zip-inventory.txt"
             $zipStart=Get-Date
-            $zipLog=@(& $scanner.FullName -Scan -ScanType 3 -File $zip 2>&1)
+            $zipLog=@(& $scanner.FullName -Scan -ScanType 3 -File $extracted 2>&1)
             $zipCode=$LASTEXITCODE
-            $zipLog | Set-Content "$evidence/defender-portable-zip.txt"
+            $zipLog | Set-Content "$evidence/defender-extracted-zip.txt"
             $zipLog | Write-Host
-            $zipDetections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $zipStart -or (($_.Resources -join ' ') -like "*$zip*") })
-            ConvertTo-Json -InputObject $zipDetections -Depth 8 | Set-Content "$evidence/defender-portable-zip-detections.json"
-            if ($zipCode -ne 0 -or $zipDetections.Count -gt 0 -or ($zipLog -join ' ') -match '(?i)\bskipped\b') { throw 'Defender portable ZIP scan incomplete or detected a threat' }
-            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipHash) { throw 'Defender changed the portable ZIP' }
+            $zipDetections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $zipStart -or (($_.Resources -join ' ') -like "*$extracted*") })
+            ConvertTo-Json -InputObject $zipDetections -Depth 8 | Set-Content "$evidence/defender-extracted-zip-detections.json"
+            if ($zipCode -ne 0 -or $zipDetections.Count -gt 0 -or ($zipLog -join ' ') -match '(?i)\bskipped\b') { throw 'Defender scan of extracted ZIP incomplete or detected a threat' }
+            $zipAfter=@(Inventory $extracted)
+            if ($zipInventory.Count -ne $zipAfter.Count -or @(Compare-Object $zipInventory $zipAfter -CaseSensitive).Count -ne 0) { throw 'Defender changed the extracted ZIP content' }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipHash) { throw 'Portable ZIP changed during qualification' }
             "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -Encoding ascii "$pilot/SHA256SUMS.txt"
             Copy-Item -LiteralPath "$pilot/SHA256SUMS.txt" -Destination "$evidence/portable-zip-sha256.txt"
           }
