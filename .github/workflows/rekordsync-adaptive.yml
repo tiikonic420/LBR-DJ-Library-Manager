@@ -146,13 +146,22 @@ jobs:
           $before | Set-Content "$evidence/candidate-inventory.txt"
           $status=Get-MpComputerStatus
           if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') {throw 'Defender unavailable'}
-          Update-MpSignature -ErrorAction Stop
-          $status=Get-MpComputerStatus
-          $status | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content "$evidence/defender-status.json"
-          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalDays -gt 2) {throw 'Defender not active or signatures stale'}
           $scanner=Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $scanner) {$scanner=Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"}
           if ((Get-AuthenticodeSignature $scanner.FullName).Status -ne 'Valid') {throw 'Defender scanner signature invalid'}
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            $_.Exception.Message | Set-Content "$evidence/defender-update-default.txt"
+            $updateLog=@(& $scanner.FullName -SignatureUpdate -MMPC 2>&1)
+            $updateCode=$LASTEXITCODE
+            $updateLog | Set-Content "$evidence/defender-update-mmpc.txt"
+            $updateLog | Write-Host
+            if ($updateCode -ne 0) { throw 'Defender security intelligence update failed using both sources' }
+          }
+          $status=Get-MpComputerStatus
+          $status | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content "$evidence/defender-status.json"
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalDays -gt 2) {throw 'Defender not active or signatures stale'}
           $start=Get-Date
           $log=@(& $scanner.FullName -Scan -ScanType 3 -File $payload 2>&1)
           $code=$LASTEXITCODE
