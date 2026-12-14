@@ -47,7 +47,9 @@ jobs:
           Get-Content evidence/defender-status.json
           if (-not $s.AntivirusEnabled -or $s.AMRunningMode -ne 'Normal') {throw 'Defender is not active in normal mode. No Defender verdict available.'}
           Update-MpSignature -ErrorAction Stop
-          Get-MpComputerStatus | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content evidence/defender-updated.json
+          $updated=Get-MpComputerStatus
+          $updated | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content evidence/defender-updated.json
+          Get-Content evidence/defender-updated.json
       - name: Scan the original Alpha 2 archive and extracted directory without executing them
         shell: pwsh
         run: |
@@ -60,9 +62,31 @@ jobs:
           }
           $folder=Join-Path $root 'alpha2'
           $zip=Join-Path $root 'alpha2.zip'
-          $before=Inventory $folder
-          if ($before.Count -ne 7140) {throw 'Extracted file count differs from prior audit; no scan verdict'}
+          # Compare each extracted file against the authenticated ZIP itself.
+          # ClamAV's scanned-file counter is not necessarily the ZIP entry count.
+          $archive=[System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $expected=@(foreach($entry in $archive.Entries) {
+              if ([string]::IsNullOrEmpty($entry.Name)) {continue}
+              $stream=$entry.Open()
+              try {
+                $hash=[Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($stream))
+                $entry.FullName.Replace('/','\')+' '+$hash
+              } finally {$stream.Dispose()}
+            })
+          } finally {$archive.Dispose()}
+          $expected=@($expected | Sort-Object)
+          $before=@(Inventory $folder)
+          $expected | Set-Content evidence/alpha2-expected.txt
           $before | Set-Content evidence/alpha2-before.txt
+          Write-Host "ZIP file entries: $($expected.Count); extracted files: $($before.Count)"
+          $diff=@(Compare-Object -ReferenceObject $expected -DifferenceObject $before -CaseSensitive)
+          ConvertTo-Json -InputObject $diff -Depth 4 | Set-Content evidence/inventory-diff.json
+          if ($expected.Count -eq 0 -or $before.Count -ne $expected.Count -or $diff.Count -ne 0) {
+            $diff | Select-Object -First 30 | Format-Table | Out-String | Write-Host
+            Get-MpThreatDetection -ErrorAction Stop | ConvertTo-Json -Depth 8 | Set-Content evidence/pre-scan-detections.json
+            throw 'Extracted bytes do not exactly match the original ZIP; review evidence before distribution'
+          }
           $tool=Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $tool) { $tool=Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
           if ((Get-AuthenticodeSignature $tool.FullName).Status -ne 'Valid') {throw 'Defender scanner signature not valid'}
@@ -76,7 +100,7 @@ jobs:
           }
           $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $start -or (($_.Resources -join ' ') -like "*$root*") })
           ConvertTo-Json -InputObject $detections -Depth 8 | Set-Content evidence/defender-detections.json
-          $after=Inventory $folder
+          $after=@(Inventory $folder)
           if ($after.Count -ne $before.Count -or @(Compare-Object $before $after).Count -ne 0) {throw 'Files changed during scan; review required'}
           if ((Get-FileHash -LiteralPath $zip).Hash -ne '22846e095bc5c7ac5765b55c8146aaf7ae3b04eac623b7815081c34d35b08b34') {throw 'Archive changed during scan'}
           if ($failed -or $detections.Count -gt 0) {throw 'Defender scan unsuccessful or threat reported; inspect evidence'}
