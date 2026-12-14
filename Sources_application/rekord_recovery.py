@@ -274,6 +274,8 @@ def external_snapshot(directory, refs):
         raise RuntimeError("Dossier ANLZ externe non vérifiable")
     files = {}
     for raw in refs:
+        if not isinstance(raw, str):
+            raise RuntimeError("Référence ANLZ d’un type inattendu")
         relative = PurePosixPath(raw.replace("\\", "/").lstrip("/"))
         if (".." in relative.parts or ":" in str(relative) or len(relative.parts) < 2
                 or relative.suffix.upper() != ".DAT"):
@@ -283,14 +285,23 @@ def external_snapshot(directory, refs):
             folder = folder / part
             if not folder.is_dir() or junction(folder):
                 raise RuntimeError("Dossier ANLZ lié ou absent")
-        regular(folder / relative.name)
+        expected_file = folder / relative.name
+        regular(expected_file)
+        found = False
         for file in folder.iterdir():
             if file.stem.casefold() != relative.stem.casefold():
                 continue
-            regular(file)
+            before = regular(file)
             key = file.relative_to(share).as_posix()
             if key not in files:
                 files[key] = sha(file)
+                after = regular(file)
+                if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+                        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+                    raise RuntimeError("Fichier ANLZ modifié pendant le calcul SHA-256 : " + key)
+            found |= os.path.normcase(file.name) == os.path.normcase(expected_file.name)
+        if not found:
+            raise RuntimeError("Fichier ANLZ référencé introuvable : " + str(relative))
     return files
 
 
@@ -298,14 +309,31 @@ def record_snapshot(saved, db, hashes, identity, factory, running):
     """An incomplete external assessment preserves the backup but excludes it from restore."""
     from rekord_local_sync import private_copy
     from sqlalchemy.exc import SQLAlchemyError
-    metadata = {"files": hashes, "identity": identity, "source": str(db), "external": None}
+    metadata = {"files": hashes, "identity": identity, "source": str(db), "external": None,
+                "external_refs": None, "external_status": "unverified"}
     try:
         with private_copy(db, hashes, running) as copy:
             refs = analysis_refs(copy, factory)
+        metadata["external_refs"] = refs
         metadata["external"] = external_snapshot(db.parent, refs)
+        metadata["external_status"] = "verified" if refs else "no_references"
     except (OSError, ValueError, RuntimeError, SQLAlchemyError) as error:
         metadata["external_error"] = str(error)
     write_record(saved / EXTERNAL, metadata)
+    if metadata["external_status"] == "unverified":
+        raise RuntimeError("Lot bloqué avant écriture : sauvegarde ANLZ non vérifiable. "
+                           "Sauvegarde conservée : " + str(saved) + " ; " + metadata["external_error"])
+    return metadata
+
+
+def assert_external_snapshot(directory, snapshot):
+    """Check only the references that existed before the first batch mutation."""
+    try:
+        actual = external_snapshot(directory, snapshot["external_refs"])
+    except (OSError, ValueError, RuntimeError) as error:
+        raise RuntimeError("Données ANLZ préexistantes non vérifiables : " + str(error)) from error
+    if actual != snapshot["external"]:
+        raise RuntimeError("Les fichiers ANLZ préexistants ont changé ; récupération à examiner.")
 
 
 def stage_pair(source, target, expected):

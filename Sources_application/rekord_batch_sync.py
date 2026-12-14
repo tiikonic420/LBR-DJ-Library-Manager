@@ -10,7 +10,8 @@ import time
 
 from rekord_compatibility import fingerprint
 from rekord_copy_checks import capture
-from rekord_recovery import backup_root, inventory, operation_lock, record_snapshot, unresolved
+from rekord_recovery import (assert_external_snapshot, backup_root, inventory,
+                             operation_lock, record_snapshot, unresolved)
 from rekord_local_sync import (assert_source, check_m3u, exact_name, plan_for,
     private_copy, qualify_runtime, require_qualification, runtime_identity, sha)
 
@@ -69,7 +70,8 @@ def inspect(db, items, removals, factory, running, *, import_preview=False):
     return {"baseline": baseline, "playlists": previews}
 
 
-def execute(db, items, removals, expected, factory, running, progress=lambda *_: None):
+def execute(db, items, removals, expected, factory, running, progress=lambda *_: None,
+            before_write=lambda: None):
     # Every step verifies all other playlists, collection and protected cue rows.
     for index, (item, entry) in enumerate(zip(items, expected["playlists"])):
         inputs_unchanged(items)
@@ -85,6 +87,7 @@ def execute(db, items, removals, expected, factory, running, progress=lambda *_:
             if running():
                 raise RuntimeError("Rekordbox ouvert")
             if plan.changed or plan.reorder_needed:
+                before_write()
                 written, _ = lib.apply(plan, reorder=True)
                 if written != pid:
                     raise RuntimeError("Identifiant modifié")
@@ -220,7 +223,13 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
         if fingerprint(saved) != before:
             raise RuntimeError("Sauvegarde non vérifiée : " + str(saved))
         assert_source(db, before, running)
-        record_snapshot(saved, db, before, identity, factory, running)
+        snapshot = record_snapshot(saved, db, before, identity, factory, running)
+        def verify_external():
+            assert_external_snapshot(db.parent, snapshot)
+            if running():
+                raise RuntimeError("Rekordbox ouvert pendant le contrôle ANLZ")
+
+        verify_external()
         assert_source(db, before, running)
         journal_path = saved / "lbr-batch-journal.json"
         journal = {"state": "pending", "source": str(db), "backup": str(saved),
@@ -247,7 +256,9 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
                 assert_source(db, before, running)
                 journal["phase"] = "import_started"
                 save_journal(journal_path, journal)
-                journal["imported"] = apply_imports(db, live_imports, factory, running)
+                journal["imported"] = apply_imports(db, live_imports, factory, running,
+                                                    verify_external)
+                verify_external()
                 journal["phase"] = "import_verified"
                 save_journal(journal_path, journal)
                 live = inspect(db, items, removals, factory, running, import_preview=True)
@@ -255,7 +266,8 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
                     raise RuntimeError("La liste des changements ne correspond plus à l’aperçu")
             journal["phase"] = "playlists"
             save_journal(journal_path, journal)
-            execute(db, items, removals, live, factory, running, progress)
+            execute(db, items, removals, live, factory, running, progress, verify_external)
+            verify_external()
             journal["phase"] = "verified"
             journal["state"] = "verified"
             journal["after_sha256"] = fingerprint(db.parent)

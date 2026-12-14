@@ -175,6 +175,11 @@ class CopyChecks(unittest.TestCase):
         with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
             result = commit_batch(self.source, items, False, receipt, **kw)
         self.assertEqual(result["playlists"], ["Warm Up", "Alpha second"])
+        from rekord_recovery import EXTERNAL, read_record
+        external = read_record(Path(result["backup"]) / EXTERNAL)
+        self.assertEqual(external["external_status"], "no_references")
+        self.assertEqual(external["external_refs"], [])
+        self.assertEqual(external["external"], {})
         self.assertEqual(fingerprint(Path(result["backup"])), self.original)
         self.assertEqual(json.loads(Path(result["journal"]).read_text())["state"], "verified")
         with self.factory(str(self.source)) as lib:
@@ -374,6 +379,204 @@ class CopyChecks(unittest.TestCase):
         commit_restore(self.source, saved.name, resume, **kw)
         self.assertEqual(fingerprint(self.source.parent), fingerprint(saved))
         self.assertFalse(unresolved(kw["root"]))
+
+    def test_real_process_kill_after_db_replace_before_checkpoint(self):
+        import json
+        import subprocess
+        import time
+
+        from rekord_recovery import RESTORE, commit_restore, operation_lock, prepare_restore, unresolved
+        saved, kw = self.recovery_fixture()
+        original = fingerprint(self.source.parent)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        original_xml = xml.read_bytes()
+        preview = prepare_restore(self.source, saved.name, **kw)
+        ready = self.root / "replacement-observed"
+        payload = self.root / "crash-fixture.json"
+        payload.write_text(json.dumps({
+            "db": str(self.source), "root": str(kw["root"]), "backup": saved.name,
+            "receipt": preview, "identity": kw["identity"], "ready": str(ready),
+        }), encoding="utf-8")
+        child = """
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+from rekord_recovery import commit_restore
+
+from rbsync import rekordbox
+from rbsync_entry import install_windows_close_fix
+import pyrekordbox.db6.database as rbdb
+
+payload = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+db = Path(payload["db"])
+root = Path(payload["root"])
+ready = Path(payload["ready"])
+assert db.parent.parent == ready.parent and root.parent.parent == ready.parent
+replace = os.replace
+
+def replace_and_wait(source, destination):
+    replace(source, destination)
+    if Path(destination) == db:
+        signal = ready.with_suffix(".tmp")
+        signal.write_text("database replaced before checkpoint", encoding="utf-8")
+        replace(signal, ready)
+        sys.stdin.buffer.read(1)
+        raise AssertionError("The test parent must terminate this process")
+
+install_windows_close_fix()
+with (
+    patch.object(rekordbox, "is_running", return_value=False),
+    patch.object(rbdb, "get_rekordbox_pid", return_value=0),
+    patch("rekord_recovery.os.replace", side_effect=replace_and_wait),
+):
+    commit_restore(db, payload["backup"], payload["receipt"], root=root,
+                   identity=payload["identity"], running=lambda: False,
+                   factory=lambda path: rekordbox.Library(path, unlock=False))
+"""
+        logfile = self.root / "crash-child.log"
+        with logfile.open("wb") as log, subprocess.Popen(
+            [sys.executable, "-c", child, str(ROOT / "Sources_application"), str(payload)],
+            stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 40
+                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(ready.read_text(encoding="utf-8") if ready.exists() else None,
+                                 "database replaced before checkpoint",
+                                 logfile.read_text(encoding="utf-8", errors="replace"))
+                self.assertIsNone(process.poll())
+                with self.assertRaisesRegex(RuntimeError, "Une autre opération"):
+                    with operation_lock():
+                        self.fail("Le verrou d’écriture doit rester détenu")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=15)
+            self.assertNotEqual(process.returncode, 0)
+        interrupted = unresolved(kw["root"])
+        self.assertEqual(len(interrupted), 1)
+        identifier, kind, journal = interrupted[0]
+        self.assertEqual(kind, "restore")
+        self.assertEqual(journal["state"], "pending")
+        self.assertEqual(journal["completed"], [])
+        safety = kw["root"] / identifier
+        pending_journal = (safety / RESTORE).read_bytes()
+        self.assertEqual(fingerprint(safety), original)
+        mixed = fingerprint(self.source.parent)
+        self.assertEqual(mixed["master.db"], preview["target"]["master.db"])
+        self.assertEqual(mixed["masterPlaylists6.xml"], original["masterPlaylists6.xml"])
+        with operation_lock():
+            self.assertEqual(fingerprint(self.source.parent), mixed)
+
+        xml.write_bytes(original_xml + b"\n<!-- unknown pair -->\n")
+        unknown = fingerprint(self.source.parent)
+        with self.assertRaisesRegex(RuntimeError, "état non reconnu"):
+            prepare_restore(self.source, saved.name, **kw)
+        self.assertEqual(fingerprint(self.source.parent), unknown)
+        self.assertEqual((safety / RESTORE).read_bytes(), pending_journal)
+
+        xml.write_bytes(original_xml)
+        resume = prepare_restore(self.source, saved.name, **kw)
+        self.assertEqual(resume["resume"], identifier)
+        commit_restore(self.source, saved.name, resume, **kw)
+        self.assertEqual(fingerprint(self.source.parent), fingerprint(saved))
+        self.assertFalse(unresolved(kw["root"]))
+        self.assertEqual(fingerprint(safety), original)
+
+    def batch_analysis_fixture(self):
+        items, kw = self.batch_fixture()
+        relative = "PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT"
+        dat = self.source.parent / "share" / relative
+        dat.parent.mkdir(parents=True)
+        dat.write_bytes(b"synthetic beatgrid")
+        dat.with_suffix(".EXT").write_bytes(b"synthetic extended analysis")
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE djmdContent SET AnalysisDataPath=? WHERE ID='7'", ("/" + relative,))
+        return items, kw, dat
+
+    def test_batch_checks_existing_analysis_files_and_records_verified_snapshot(self):
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import EXTERNAL, read_record
+        items, kw, dat = self.batch_analysis_fixture()
+        ext = dat.with_suffix(".EXT")
+        before_files = dat.read_bytes(), ext.read_bytes()
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "batch-analysis")}):
+            preview = prepare_batch(self.source, items, False, **kw)
+            result = commit_batch(self.source, items, False, preview, **kw)
+        snapshot = read_record(Path(result["backup"]) / EXTERNAL)
+        self.assertEqual(snapshot["external_status"], "verified")
+        self.assertEqual(len(snapshot["external"]), 2)
+        self.assertEqual((dat.read_bytes(), ext.read_bytes()), before_files)
+
+    def test_batch_preserves_backup_and_database_when_analysis_cannot_be_verified(self):
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import BATCH, EXTERNAL, backup_root, read_record, sha
+        items, kw, dat = self.batch_analysis_fixture()
+        before = fingerprint(self.source.parent)
+        def deny_file(path):
+            if path == dat:
+                raise PermissionError("test ANLZ inaccessible")
+            return sha(path)
+
+        for mode in ("missing", "inaccessible", "evaluation"):
+            with self.subTest(mode=mode), patch.dict(
+                os.environ, {"RBSYNC_HOME": str(self.root / mode)}
+            ):
+                if mode == "missing":
+                    dat.unlink()
+                preview = prepare_batch(self.source, items, False, **kw)
+                with self.assertRaisesRegex(RuntimeError, "Lot bloqué avant écriture"):
+                    if mode == "evaluation":
+                        with patch("rekord_recovery.analysis_refs", side_effect=RuntimeError("test évaluation")):
+                            commit_batch(self.source, items, False, preview, **kw)
+                    elif mode == "inaccessible":
+                        with patch("rekord_recovery.sha", side_effect=deny_file):
+                            commit_batch(self.source, items, False, preview, **kw)
+                    else:
+                        commit_batch(self.source, items, False, preview, **kw)
+                self.assertEqual(fingerprint(self.source.parent), before)
+                backups = list(backup_root().iterdir())
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(fingerprint(backups[0]), before)
+                self.assertFalse((backups[0] / BATCH).exists())
+                record = read_record(backups[0] / EXTERNAL)
+                self.assertEqual(record["external_status"], "unverified")
+                self.assertIsNone(record["external"])
+                self.assertTrue(record["external_error"])
+                if mode == "missing":
+                    dat.write_bytes(b"synthetic beatgrid")
+
+    def test_batch_never_marks_verified_after_anlz_changes_during_last_write(self):
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import backup_root, unresolved
+        items, kw, dat = self.batch_analysis_fixture()
+        before = fingerprint(self.source.parent)
+        ext = dat.with_suffix(".EXT")
+        original_dat = dat.read_bytes()
+        original_apply = rekordbox.Library.apply
+        def change_external(lib, plan, *args, **kwargs):
+            result = original_apply(lib, plan, *args, **kwargs)
+            if Path(lib.db_path) == self.source and plan.playlist_name == "Alpha second":
+                ext.write_bytes(b"externally changed during playlist commit")
+            return result
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "change")}):
+            preview = prepare_batch(self.source, items, False, **kw)
+            with patch.object(rekordbox.Library, "apply", change_external):
+                with self.assertRaisesRegex(RuntimeError, "ANLZ préexistants ont changé"):
+                    commit_batch(self.source, items, False, preview, **kw)
+            identifier, kind, journal = unresolved(backup_root())[0]
+            self.assertEqual(kind, "batch")
+            self.assertEqual(journal["state"], "interrupted")
+            self.assertNotIn("after_sha256", journal)
+            self.assertEqual(journal["completed"], ["Warm Up", "Alpha second"])
+            self.assertEqual(fingerprint(backup_root() / identifier), before)
+        self.assertEqual(dat.read_bytes(), original_dat)
+        self.assertEqual(ext.read_bytes(), b"externally changed during playlist commit")
 
     def test_failed_restore_when_rekordbox_opens_between_files(self):
         from rekord_recovery import commit_restore, prepare_restore, unresolved

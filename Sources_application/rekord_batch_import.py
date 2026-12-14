@@ -104,7 +104,7 @@ def request_imports(lib, items, destination):
     return {"tracks": list(missing.values()), "structure": list(structure.values())}
 
 
-def apply_imports(db, expected, factory, running):
+def apply_imports(db, expected, factory, running, before_write=lambda: None):
     if not expected["tracks"] and not expected["structure"]:
         return {"tracks": [], "structure": []}
     if running():
@@ -152,6 +152,7 @@ def apply_imports(db, expected, factory, running):
             content_ids[path_key(str(source), False)] = str(track.ID)
         if running():
             raise RuntimeError("Rekordbox ouvert avant l’import")
+        before_write()
         database.commit()
 
     with factory(str(db)) as lib:
