@@ -1,8 +1,8 @@
-name: RekordSync adaptive source tests
+name: Alpha 2.1 release candidate security qualification
 on:
   push:
     branches:
-      - feature/rekordsync-6-adaptive-engine
+      - security/alpha21-release-candidate
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         run: python Tests/test_rekord_compatibility.py
   regression:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
@@ -94,54 +94,16 @@ jobs:
           python -m venv .build-windows/venv313
           if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
           ./Build/build_windows.ps1 -AllowDownloads
-      - name: Prepare read-only Windows diagnostic preview
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $payload=Join-Path $PWD '.build-windows/payload'
-          $preview=Join-Path $PWD '.adaptive-preview'
-          New-Item -ItemType Directory -Force -Path "$preview/_internal/app" | Out-Null
-          Copy-Item "$payload/_internal/python" "$preview/_internal/python" -Recurse
-          foreach ($name in @('rekord_compatibility.py','rekord_copy_checks.py','rbsync_entry.py')) {
-            Copy-Item "$payload/_internal/app/$name" "$preview/_internal/app/$name"
-          }
-          Copy-Item "$payload/Licences" "$preview/Licences" -Recurse
-          Copy-Item Build/diagnostic_portable.cmd "$preview/Tester_compatibilite.cmd"
-          @'
-          LBR PERFORMANCE 3.0 - PREVIEW DIAGNOSTIC (non signee)
-          Fermez Rekordbox et votre LBR habituel. Extrayez tout le ZIP dans un nouveau dossier.
-          Double-cliquez sur Tester_compatibilite.cmd.
-          Ce paquet ne contient pas l'interface LBR ni le mode d'ecriture adaptive.
-          Le test utilise des copies temporaires de master.db et verifie les empreintes de l'original.
-          Il ne remplace ni n'installe votre logiciel actuel.
-          Le rapport diagnostic-local.json peut contenir des chemins prives.
-          Une reussite ne valide pas les fichiers ANLZ, l'export USB ou les ecritures reelles.
-          '@ | Set-Content -Encoding utf8 "$preview/LIRE_AVANT_TEST.txt"
-          & "$preview/_internal/python/python.exe" -E -s -B "$preview/_internal/app/rekord_compatibility.py" --help
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged diagnostic CLI failed' }
-          Get-ChildItem "$preview" -File -Recurse | ForEach-Object {
-            $h=Get-FileHash $_.FullName -Algorithm SHA256
-            "$($h.Hash)  $($_.FullName.Substring($preview.Length+1))"
-          } | Set-Content -Encoding utf8 "$preview/SHA256.txt"
-      - name: Upload diagnostic preview only (no release, no installer)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: LBR-PERFORMANCE-3-diagnostic-preview-Windows-x64
-          path: .adaptive-preview/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Prepare portable Alpha 2 pilot (no installer)
+      - name: Prepare portable Alpha 2.1 pilot (no installer)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $payload=Join-Path $PWD '.build-windows/payload'
           $app=Join-Path $payload '_internal/app'
           Set-Content -Encoding ascii "$app/ALPHA2.marker" 'REKORDSYNC PILOT ONLY'
-          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 2'","STAGE = 50")
+          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 2.1'","STAGE = 50")
           @'
-          PERFORMANCE 3.0 ALPHA 2 - TEST SUR PC SECONDAIRE UNIQUEMENT
+          PERFORMANCE 3.0 ALPHA 2.1 - TEST SUR PC SECONDAIRE UNIQUEMENT
           Non signe, sans installation. Fermer LBR habituel et Rekordbox.
           Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
           Profil Alpha separe des reglages habituels. La base Rekordbox reste la vraie base.
@@ -154,18 +116,63 @@ jobs:
           Les autres modules et les ecritures historiques sont desactives pour ce pilote.
           USB, ANLZ et usage en prestation non valides. Ne pas utiliser sur le PC DJ principal.
           '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
-          @{version='PERFORMANCE 3.0 Alpha 2';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          @{version='PERFORMANCE 3.0 Alpha 2.1';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
           & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_batch_sync.py" --help
           if ($LASTEXITCODE -ne 0) { throw 'Packaged adaptive CLI failed' }
           Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
             $h=Get-FileHash $_.FullName -Algorithm SHA256
             "$($h.Hash)  $($_.FullName.Substring($payload.Length+1))"
           } | Set-Content -Encoding utf8 "$payload/SHA256_ALPHA.txt"
-      - name: Upload portable Alpha 2 (not a stable release)
+      - name: Audit dependency provenance and known vulnerabilities
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .security-evidence | Out-Null
+          python Build/audit_alpha_candidate.py .build-windows .security-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency security gate failed' }
+      - name: Scan the complete prepared candidate with active Microsoft Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload=(Resolve-Path .build-windows/payload).Path
+          $evidence=(Resolve-Path .security-evidence).Path
+          function Inventory {
+            @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {
+              $_.FullName.Substring($payload.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            } | Sort-Object)
+          }
+          $before=@(Inventory)
+          if ($before.Count -lt 1000) { throw 'Candidate inventory unexpectedly small' }
+          $before | Set-Content "$evidence/candidate-inventory.txt"
+          $status=Get-MpComputerStatus
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') {throw 'Defender unavailable'}
+          Update-MpSignature -ErrorAction Stop
+          $status=Get-MpComputerStatus
+          $status | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content "$evidence/defender-status.json"
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalDays -gt 2) {throw 'Defender not active or signatures stale'}
+          $scanner=Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $scanner) {$scanner=Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"}
+          if ((Get-AuthenticodeSignature $scanner.FullName).Status -ne 'Valid') {throw 'Defender scanner signature invalid'}
+          $start=Get-Date
+          $log=@(& $scanner.FullName -Scan -ScanType 3 -File $payload 2>&1)
+          $code=$LASTEXITCODE
+          $log | Set-Content "$evidence/defender-scan.txt"
+          $log | Write-Host
+          $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $start -or (($_.Resources -join ' ') -like "*$payload*") })
+          ConvertTo-Json -InputObject $detections -Depth 8 | Set-Content "$evidence/defender-detections.json"
+          $after=@(Inventory)
+          if ($code -ne 0 -or $detections.Count -gt 0 -or ($log -join ' ') -match '(?i)\bskipped\b' -or $before.Count -ne $after.Count -or @(Compare-Object $before $after -CaseSensitive).Count -ne 0) {throw 'Defender scan incomplete, detected a threat, or altered candidate'}
+          'Candidate directory scan completed without reported detections; not a Google Safe Browsing clearance.' | Set-Content "$evidence/defender-result.txt"
+      - name: Preserve provenance and evidence only
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3-Alpha2-Windows-x64
-          path: .build-windows/payload/
+          name: alpha21-security-evidence
+          path: |
+            .security-evidence/
+            .build-windows/pypi-install-report.json
+            .build-windows/vendor-install-report.json
+            .build-windows/installed-packages.json
+            .build-windows/payload/VERSIONS.json
           include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
+          if-no-files-found: warn
+          retention-days: 30
