@@ -1,5 +1,5 @@
 mutagen==1.48.1
-Pillow==12.3.0
+Pillow==13.0.0
 pyrekordbox==0.4.4
 SQLAlchemy==2.0.44
 construct==2.10.70
