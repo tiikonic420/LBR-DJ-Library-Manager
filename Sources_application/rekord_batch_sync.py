@@ -48,7 +48,7 @@ def target_metadata(lib, pid):
             str(playlist.Attribute), lib._path_of(playlist)]
 
 
-def inspect(db, items, removals, factory, running):
+def inspect(db, items, removals, factory, running, *, import_preview=False):
     if running():
         raise RuntimeError("Rekordbox ouvert")
     with factory(str(db)) as lib:
@@ -57,7 +57,11 @@ def inspect(db, items, removals, factory, running):
         for item in items:
             plan, preview = plan_for(lib, item["target"], item["m3u"], removals)
             pid = preview["signature"]["playlist_id"]
-            previews.append({"preview": preview, "metadata": target_metadata(lib, pid)})
+            entry = {"preview": preview, "metadata": target_metadata(lib, pid)}
+            if import_preview:
+                entry["desired_paths"] = [t.path for t in plan.desired]
+                entry["add_paths"] = [t.path for t in plan.add]
+            previews.append(entry)
         if len({p["preview"]["signature"]["playlist_id"] for p in previews}) != len(items):
             raise RuntimeError("Même playlist visée plusieurs fois")
     inputs_unchanged(items)
@@ -146,7 +150,34 @@ def recovery_history():
     return {"backups": result, "restore_available": False}
 
 
-def prepare_batch(db, items, removals, *, identity, factory, running, qualifier=qualify_runtime):
+def import_intent(expected):
+    """IDs assigned by pyrekordbox to newly created records differ on each copy."""
+    result = []
+    for entry in expected["playlists"]:
+        signature = entry["preview"]["signature"]
+        result.append({
+            "target": signature["playlist_path"], "desired_paths": entry["desired_paths"],
+            "add_paths": entry["add_paths"], "remove": signature["remove"],
+            "reorder": signature["reorder"],
+        })
+    return result
+
+
+def plan_batch(db, items, removals, factory, running, destination):
+    if destination is None:
+        return None, inspect(db, items, removals, factory, running)
+    from rekord_batch_import import apply_imports, request_imports
+    if running():
+        raise RuntimeError("Rekordbox ouvert")
+    with factory(str(db)) as lib:
+        imports = request_imports(lib, items, destination)
+    inputs_unchanged(items)
+    apply_imports(db, imports, factory, running)
+    return imports, inspect(db, items, removals, factory, running, import_preview=True)
+
+
+def prepare_batch(db, items, removals, *, identity, factory, running, qualifier=qualify_runtime,
+                  destination=None):
     db = Path(db).resolve(strict=True)
     items = requests(items)
     require_no_interruption()
@@ -154,14 +185,15 @@ def prepare_batch(db, items, removals, *, identity, factory, running, qualifier=
     assert_source(db, before, running)
     extended = require_qualification(db, identity, qualifier)
     with private_copy(db, before, running) as copy:
-        expected = inspect(copy, items, removals, factory, running)
+        imports, expected = plan_batch(copy, items, removals, factory, running, destination)
         if extended.get("schema_sha256") != expected["baseline"]["schema"]["sha256"]:
             raise RuntimeError("Schéma différent de la qualification")
         execute(copy, items, removals, expected, factory, running)
     inputs_unchanged(items)
     return {"format": 2, "expires": time.time()+900, "identity": identity,
             "source": str(db), "source_files": before, "items": items,
-            "removals": removals, "expected": expected, "usb_validated": False}
+            "removals": removals, "expected": expected, "destination": destination,
+            "imports": imports, "usb_validated": False}
 
 
 def save_journal(path, data):
@@ -177,7 +209,8 @@ def save_journal(path, data):
             os.unlink(temporary)
 
 
-def commit_batch(db, items, removals, receipt, *, identity, factory, running, qualifier=qualify_runtime):
+def commit_batch(db, items, removals, receipt, *, identity, factory, running,
+                 qualifier=qualify_runtime, destination=None):
     from rbsync import backup
     from rbsync.lock import Lock
     db = Path(db).resolve(strict=True)
@@ -186,6 +219,7 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
     if (receipt.get("format") != 2 or receipt.get("identity") != identity
             or receipt.get("source") != str(db) or receipt.get("items") != items
             or receipt.get("removals") is not removals
+            or receipt.get("destination") != destination
             or not isinstance(receipt.get("expires"), (int, float))
             or not now <= receipt["expires"] <= now+900):
         raise RuntimeError("Aperçu expiré ou contexte différent : relancer le test")
@@ -195,8 +229,10 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
         require_no_interruption()
         extended = require_qualification(db, identity, qualifier)
         with private_copy(db, before, running) as copy:
-            expected = inspect(copy, items, removals, factory, running)
-            if (expected != receipt["expected"]
+            imports, expected = plan_batch(copy, items, removals, factory, running, destination)
+            same_plan = (expected == receipt["expected"] if destination is None
+                         else import_intent(expected) == import_intent(receipt["expected"]))
+            if (not same_plan or imports != receipt.get("imports")
                     or extended.get("schema_sha256") != expected["baseline"]["schema"]["sha256"]):
                 raise RuntimeError("Aperçu modifié depuis la confirmation")
             execute(copy, items, removals, expected, factory, running)
@@ -216,9 +252,23 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
             journal["completed"].append(name)
             save_journal(journal_path, journal)
         try:
-            if inspect(db, items, removals, factory, running) != expected:
-                raise RuntimeError("La base ne correspond plus à l’aperçu")
-            execute(db, items, removals, expected, factory, running, progress)
+            if destination is None:
+                live = inspect(db, items, removals, factory, running)
+                if live != expected:
+                    raise RuntimeError("La base ne correspond plus à l’aperçu")
+            else:
+                from rekord_batch_import import apply_imports, request_imports
+                with factory(str(db)) as lib:
+                    live_imports = request_imports(lib, items, destination)
+                if live_imports != imports:
+                    raise RuntimeError("Les imports ont changé depuis l’aperçu")
+                inputs_unchanged(items)
+                assert_source(db, before, running)
+                apply_imports(db, live_imports, factory, running)
+                live = inspect(db, items, removals, factory, running, import_preview=True)
+                if import_intent(live) != import_intent(expected):
+                    raise RuntimeError("La liste des changements ne correspond plus à l’aperçu")
+            execute(db, items, removals, live, factory, running, progress)
             journal["state"] = "verified"
             journal["after_sha256"] = fingerprint(db.parent)
             save_journal(journal_path, journal)
@@ -229,7 +279,7 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running, qu
                 save_journal(journal_path, journal)
             except OSError:
                 pass
-            raise RuntimeError("Lot interrompu ; certaines playlists peuvent avoir été écrites. "
+            raise RuntimeError("Lot interrompu ; la Collection ou certaines playlists peuvent avoir été modifiées. "
                                "Ne pas relancer avant vérification. Sauvegarde : " + str(saved)
                                + " ; journal : " + str(journal_path) + " ; " + str(exc)) from exc
     return {"success": True, "backup": str(saved), "journal": str(journal_path),
@@ -250,8 +300,11 @@ def main():
             payload = json.load(sys.stdin)
             if type(payload.get("removals")) is not bool:
                 raise RuntimeError("Option de retrait invalide")
+            destination = payload.get("destination")
+            if destination not in (None, "playlist", "folder", "auto"):
+                raise RuntimeError("Type de destination invalide")
             kw = dict(identity=runtime_identity(args.db), factory=rekordbox.Library,
-                      running=rekordbox.is_running)
+                      running=rekordbox.is_running, destination=destination)
             values = (args.db, payload["items"], payload["removals"])
             result = (prepare_batch(*values, **kw) if args.operation == "prepare"
                       else commit_batch(*values, payload["receipt"], **kw))

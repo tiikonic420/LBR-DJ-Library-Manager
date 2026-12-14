@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - security/alpha21-release-candidate
+      - feature/alpha-automatic-import
   workflow_dispatch:
 permissions:
   contents: read

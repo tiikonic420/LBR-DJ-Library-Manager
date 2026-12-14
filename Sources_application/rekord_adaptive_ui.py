@@ -9,12 +9,13 @@ import os
 from pathlib import Path
 
 
-def run_batch(module, operation, items, removals, receipt=None):
+def run_batch(module, operation, items, removals, receipt=None, *, destination=None):
     python = module.bundled_python()
     if not python:
         raise RuntimeError("Le moteur Python privé de LBR est requis.")
     script = Path(module.__file__).resolve().parents[1] / "rekord_batch_sync.py"
-    payload = {"items": items, "removals": removals, "receipt": receipt}
+    payload = {"items": items, "removals": removals, "receipt": receipt,
+               "destination": destination}
     options = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
                    input=json.dumps(payload, ensure_ascii=True))
     if operation == "prepare":
@@ -218,20 +219,29 @@ def install(module, workspace):
                 if module.rb_running() or getattr(controller, "_rb_read_failed", True):
                     raise RuntimeError("Ferme Rekordbox puis actualise les playlists.")
                 kind, target = controller.selected_rb_target()
-                if kind not in ("playlist", "folder") or not target:
-                    raise RuntimeError("Sélectionne une playlist ou un dossier existant.")
+                if kind not in ("playlist", "folder", "auto") or not target:
+                    raise RuntimeError("Sélectionne une playlist, un dossier ou la création automatique.")
                 if controller.remove_from_collection.get():
                     raise RuntimeError("Retrait de la Collection interdit.")
                 removals = bool(controller.remove_from_playlists.get())
                 made = controller.generate()
                 if not 1 <= len(made) <= 10:
-                    raise RuntimeError("Sélectionne de 1 à 10 playlists existantes.")
+                    raise RuntimeError("Sélectionne de 1 à 10 playlists.")
                 items = [{"target": controller.playlist_arg(d.name), "m3u": str(m)}
                          for d, m, _ in made]
                 controller.status.set("Qualification et simulation du lot sur copie…")
-                receipt = run_batch(module, "prepare", items, removals)
+                receipt = run_batch(module, "prepare", items, removals, destination=kind)
+                imports = receipt["imports"]
                 lines = []
-                changes = False
+                changes = bool(imports["tracks"] or imports["structure"])
+                if imports["tracks"]:
+                    lines.append(str(len(imports["tracks"])) + " nouveau(x) morceau(x) à importer dans la Collection")
+                    controller.append(lines[-1])
+                    for item in imports["tracks"][:50]:
+                        controller.append("  Import : " + item["path"])
+                for item in imports["structure"]:
+                    lines.append(("Dossier à créer : " if item["folder"] else "Playlist à créer : ") + item["path"])
+                    controller.append(lines[-1])
                 for entry in receipt["expected"]["playlists"]:
                     preview = entry["preview"]
                     sig = preview["signature"]
@@ -261,7 +271,7 @@ def install(module, workspace):
                         or bool(controller.remove_from_playlists.get()) != removals):
                     raise RuntimeError("Sélection modifiée ; relance le test.")
                 controller.status.set("Sauvegarde et synchronisation du lot…")
-                result = run_batch(module, "commit", items, removals, receipt)
+                result = run_batch(module, "commit", items, removals, receipt, destination=kind)
                 if result.get("success") is not True:
                     raise RuntimeError("Lot non vérifié")
                 for d, _, _ in made:

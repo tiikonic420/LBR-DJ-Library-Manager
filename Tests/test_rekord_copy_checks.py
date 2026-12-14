@@ -181,6 +181,46 @@ class CopyChecks(unittest.TestCase):
             for name, ids in (("Warm Up", ["7","1","2"]), ("Alpha second", ["5","4","6"])):
                 self.assertEqual([str(s.ContentID) for s in lib._songs(lib.resolve(name).matches[0])], ids)
 
+    def test_batch_imports_missing_track_and_creates_structure(self):
+        import wave
+        from rekord_batch_sync import prepare_batch, commit_batch
+        from rbsync.paths import path_key
+        _, kw = self.batch_fixture()
+        track = self.root / "Music" / "Nouveau morceau.wav"
+        with wave.open(str(track), "wb") as stream:
+            stream.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            stream.writeframes(bytes(8820))
+        with self.factory(str(self.source)) as lib:
+            with lib.db.engine.begin() as conn:
+                conn.exec_driver_sql("INSERT INTO djmdDevice (ID, MasterDBID) VALUES ('7', '42')")
+                conn.exec_driver_sql("INSERT INTO djmdMenuItems (ID, Name, rb_local_usn) VALUES ('70', 'TRACK', 17)")
+            old_track = lib.track("7").path
+        self.original = fingerprint(self.source.parent)
+        tracks = [str(track), old_track]
+        first = self.root / "first-import.m3u8"
+        second = self.root / "second-import.m3u8"
+        first.write_text("#EXTM3U\n" + "\n".join(tracks) + "\n", encoding="utf-8")
+        second.write_text("#EXTM3U\n" + "\n".join(reversed(tracks)) + "\n", encoding="utf-8")
+        items = [{"target": "Warm Up", "m3u": str(first)},
+                 {"target": "LBR Import / Nouveautés", "m3u": str(second)}]
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            receipt = prepare_batch(self.source, items, False, destination="auto", **kw)
+            self.assertEqual(len(receipt["imports"]["tracks"]), 1)
+            self.assertEqual(len(receipt["imports"]["structure"]), 2)
+            self.assertEqual(fingerprint(self.source.parent), self.original)
+            result = commit_batch(self.source, items, False, receipt, destination="auto", **kw)
+            second_preview = prepare_batch(self.source, items, False, destination="auto", **kw)
+            self.assertEqual(second_preview["imports"], {"tracks": [], "structure": []})
+        self.assertTrue(result["success"])
+        self.assertEqual(fingerprint(Path(result["backup"])), self.original)
+        with self.factory(str(self.source)) as lib:
+            self.assertEqual(sum(path_key(t.path, False) == path_key(str(track), False)
+                                 for t in lib.collection()), 1)
+            for item, order in zip(items, (tracks, list(reversed(tracks)))):
+                playlist = lib.resolve(item["target"]).matches[0]
+                self.assertEqual([path_key(e.track.path, False) for e in lib.entries(playlist)],
+                                 [path_key(p, False) for p in order])
+
     def test_batch_interrupted_journal_blocks_next_write(self):
         from rekord_batch_sync import prepare_batch, commit_batch, recovery_history
         items, kw = self.batch_fixture()

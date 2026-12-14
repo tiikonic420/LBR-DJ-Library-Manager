@@ -25,7 +25,7 @@ def digest_rows(rows):
     return {"rows": count, "sha256": digest.hexdigest()}
 
 
-def capture(lib, exclude_playlist=None):
+def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=()):
     """Fingerprint every column of protected DB tables and unrelated playlists."""
     with lib.db.engine.connect() as conn:
         result = conn.exec_driver_sql("PRAGMA integrity_check").fetchall()
@@ -39,8 +39,15 @@ def capture(lib, exclude_playlist=None):
         required = (*PROTECTED, "djmdPlaylist", "djmdSongPlaylist")
         if not all(name.casefold() in available for name in required):
             raise RuntimeError("Schéma incomplet : tables de protection introuvables")
-        tables = {name: digest_rows(conn.exec_driver_sql(
-            f'SELECT * FROM "{name}" ORDER BY ID')) for name in PROTECTED}
+        exclusions = {"djmdContent": set(added_content), "djmdPlaylist": set(added_playlists)}
+        def rows_for(name):
+            rows = conn.exec_driver_sql(f'SELECT * FROM "{name}" ORDER BY ID')
+            excluded = exclusions.get(name)
+            if excluded:
+                return (row for row in rows if str(row._mapping["ID"]) not in excluded)
+            return rows
+
+        tables = {name: digest_rows(rows_for(name)) for name in PROTECTED}
         for name, column in (("djmdPlaylist", "ID"), ("djmdSongPlaylist", "PlaylistID")):
             # Exclude only the newly created test playlist, not existing rows.
             sql = f'SELECT * FROM "{name}"'
@@ -48,7 +55,7 @@ def capture(lib, exclude_playlist=None):
                 rows = conn.exec_driver_sql(sql + f' WHERE "{column}" IS NOT ? ORDER BY ID',
                                             (exclude_playlist,))
             else:
-                rows = conn.exec_driver_sql(sql + " ORDER BY ID")
+                rows = rows_for(name)
             tables[name] = digest_rows(rows)
     return {"schema": schema, "protected": tables}
 
