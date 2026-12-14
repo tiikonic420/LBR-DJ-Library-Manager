@@ -446,31 +446,62 @@ class CopyChecks(unittest.TestCase):
             self.assertEqual(journal["completed"], ["Warm Up"])
             self.assertEqual(journal["targets"], ["Warm Up", "Alpha second"])
 
-    def test_interrupted_import_remains_unverified_and_missing_audio_is_refused(self):
+    def test_interrupted_import_remains_unverified_and_can_be_recovered(self):
+        import wave
         from rekord_batch_sync import commit_batch, prepare_batch
         from rekord_batch_import import apply_imports
-        from rekord_recovery import backup_root, unresolved
+        from rekord_recovery import backup_root, commit_restore, prepare_restore, unresolved
+        from rbsync.paths import path_key
         items, kw = self.batch_fixture()
+        track = self.root / "Music" / "Recovery Import.wav"
+        with wave.open(str(track), "wb") as stream:
+            stream.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            stream.writeframes(bytes(8820))
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO djmdDevice (ID, MasterDBID) VALUES ('7', '42')")
+            conn.exec_driver_sql("INSERT INTO djmdMenuItems (ID, Name, rb_local_usn) VALUES ('70', 'TRACK', 17)")
+        self.original = fingerprint(self.source.parent)
+        with Path(items[0]["m3u"]).open("a", encoding="utf-8") as stream:
+            stream.write(str(track) + "\n")
+        audio = track.read_bytes()
+
         def crash_on_import(db, *args):
+            result = apply_imports(db, *args)
             if Path(db) == self.source:
+                self.assertEqual(len(result["tracks"]), 1)
                 raise SystemExit(91)
-            return apply_imports(db, *args)
+            return result
         with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
             preview = prepare_batch(self.source, items, False, destination="playlist", **kw)
             with patch("rekord_batch_import.apply_imports", side_effect=crash_on_import):
                 with self.assertRaises(SystemExit):
                     commit_batch(self.source, items, False, preview, destination="playlist", **kw)
-            journal = unresolved(backup_root())[0][2]
+            root = backup_root()
+            identifier, kind, journal = unresolved(root)[0]
+            self.assertEqual(kind, "batch")
             self.assertEqual(journal["phase"], "import_started")
             self.assertIsNone(journal["imported"])
             self.assertEqual(journal["completed"], [])
+            with self.factory(str(self.source)) as lib:
+                self.assertTrue(any(path_key(t.path, False) == path_key(str(track), False)
+                                    for t in lib.collection()))
+            restore_kw = {key: value for key, value in kw.items() if key != "qualifier"}
+            restore_kw["root"] = root
+            recovery = prepare_restore(self.source, identifier, **restore_kw)
+            self.assertEqual(recovery["impact"]["tables"][0]["table"], "djmdContent")
+            commit_restore(self.source, identifier, recovery, **restore_kw)
+            self.assertFalse(unresolved(root))
         self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertEqual(track.read_bytes(), audio)
+
+    def test_missing_audio_refuses_import_before_writes(self):
+        from rekord_batch_sync import prepare_batch
+        items, kw = self.batch_fixture()
         Path(items[0]["m3u"]).write_text(str(self.root / "absent.wav") + "\n", encoding="utf-8")
         with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "other-backups")}):
             with self.assertRaises(OSError):
                 prepare_batch(self.source, items, False, destination="playlist", **kw)
         self.assertEqual(fingerprint(self.source.parent), self.original)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
