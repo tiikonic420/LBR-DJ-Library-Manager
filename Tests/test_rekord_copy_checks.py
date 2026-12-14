@@ -270,6 +270,207 @@ class CopyChecks(unittest.TestCase):
         self.assertEqual(fingerprint(self.source.parent), changed)
         self.assertFalse((self.root / "backups").exists())
 
+    def recovery_fixture(self, *, representative=False):
+        from rbsync import backup
+        from rekord_recovery import require_clean, write_record, EXTERNAL
+        root = self.root / "backups"
+        self.enterContext(patch.dict(os.environ, {"RBSYNC_HOME": str(root)}))
+        backups = root / "backups"
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO djmdDevice (ID, MasterDBID) VALUES ('7', '42')")
+            if representative:
+                conn.exec_driver_sql(
+                    "WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<50000) "
+                    "INSERT INTO djmdContent (ID, UUID, Title, FolderPath, rb_local_deleted) "
+                    "SELECT CAST(x+1000 AS TEXT), 'bench-'||x, 'Song '||x, 'D:/Synthetic/'||x||'.mp3', 0 FROM seq")
+        identity = {"version": "7.2.19", "installed_version": "7.3.0",
+                    "product_version": "7.3.0.0379", "file_version": "7.3.0.0"}
+        base = require_clean(self.source.parent)
+        saved = Path(backup.create(str(self.source.parent), "Synthetic pre-change", identity["version"]))
+        self.assertEqual(saved.parent, backups)
+        write_record(saved / EXTERNAL, {"source": str(self.source), "identity": identity,
+                                        "files": base, "external": {}})
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE djmdContent SET Title='Changed' WHERE ID='7'")
+        xml = self.source.with_name("masterPlaylists6.xml")
+        xml.write_bytes(xml.read_bytes() + b"\n")
+        return saved, dict(root=backups, identity=identity, factory=self.factory, running=lambda: False)
+
+    def test_restore_with_confirmation_receipt_and_safety_backup(self):
+        import json
+        from rekord_recovery import BATCH, RESTORE, commit_restore, prepare_restore, inventory, unresolved
+        saved, kw = self.recovery_fixture()
+        prior = fingerprint(self.source.parent)
+        audio = self.root / "Music" / "t7.mp3"
+        audio.write_bytes(b"synthetic audio")
+        initial = {"state": "interrupted", "source": str(self.source),
+                   "backup_sha256": fingerprint(saved), "identity": kw["identity"],
+                   "targets": ["Warm Up", "Other"], "completed": ["Warm Up"],
+                   "phase": "playlists", "imported": {"tracks": [], "structure": []}}
+        (saved / BATCH).write_text(json.dumps(initial), encoding="utf-8")
+        original_journal = (saved / BATCH).read_bytes()
+        preview = prepare_restore(self.source, saved.name, **kw)
+        self.assertEqual(fingerprint(self.source.parent), prior)
+        self.assertEqual(preview["impact"]["tables"][0]["table"], "djmdContent")
+        self.assertEqual(len(unresolved(kw["root"])), 1)
+        result = commit_restore(self.source, saved.name, preview, **kw)
+        safety = kw["root"] / result["safety"]
+        self.assertEqual(fingerprint(safety), prior)
+        self.assertEqual(fingerprint(self.source.parent), fingerprint(saved))
+        self.assertEqual((saved / BATCH).read_bytes(), original_journal)
+        self.assertFalse(unresolved(kw["root"]))
+        self.assertEqual(json.loads((safety / RESTORE).read_text())["state"], "verified")
+        self.assertEqual(audio.read_bytes(), b"synthetic audio")
+        self.assertTrue(all(row["integrity"] == "verified" for row in inventory(kw["root"])))
+
+    def test_restore_refuses_corruption_sidecars_and_open_rekordbox(self):
+        from rekord_recovery import prepare_restore
+        saved, kw = self.recovery_fixture()
+        wal = self.source.with_name("master.db-wal")
+        wal.write_bytes(b"not a safe checkpoint")
+        with self.assertRaisesRegex(RuntimeError, "journal SQLite présent"):
+            prepare_restore(self.source, saved.name, **kw)
+        wal.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Ferme Rekordbox"):
+            prepare_restore(self.source, saved.name, **dict(kw, running=lambda: True))
+        actual = fingerprint(self.source.parent)
+        file = saved / "master.db"
+        with file.open("ab") as stream:
+            stream.write(b"bad")
+        with self.assertRaisesRegex(RuntimeError, "Sauvegarde non vérifiée"):
+            prepare_restore(self.source, saved.name, **kw)
+        self.assertEqual(fingerprint(self.source.parent), actual)
+
+    def test_restore_disk_full_before_write_and_resumes_after_abrupt_stop(self):
+        import errno
+        import os
+        from rekord_recovery import commit_restore, prepare_restore, unresolved
+        saved, kw = self.recovery_fixture()
+        actual = fingerprint(self.source.parent)
+        preview = prepare_restore(self.source, saved.name, **kw)
+        with patch("rekord_recovery.shutil.copyfileobj", side_effect=OSError(errno.ENOSPC, "disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                commit_restore(self.source, saved.name, preview, **kw)
+        self.assertEqual(fingerprint(self.source.parent), actual)
+        self.assertFalse(unresolved(kw["root"]))
+
+        original_replace = os.replace
+        def stop_after_db(src, dst):
+            if Path(dst) == self.source.with_name("masterPlaylists6.xml"):
+                raise SystemExit(90)
+            return original_replace(src, dst)
+        with patch("rekord_recovery.os.replace", side_effect=stop_after_db):
+            with self.assertRaises(SystemExit):
+                commit_restore(self.source, saved.name, preview, **kw)
+        interrupted = unresolved(kw["root"])
+        self.assertEqual(len(interrupted), 1)
+        self.assertEqual(interrupted[0][2]["completed"], ["master.db"])
+        current = fingerprint(self.source.parent)
+        self.assertEqual(current["master.db"], fingerprint(saved)["master.db"])
+        self.assertEqual(current["masterPlaylists6.xml"], actual["masterPlaylists6.xml"])
+
+        resume = prepare_restore(self.source, saved.name, **kw)
+        self.assertEqual(resume["resume"], interrupted[0][0])
+        commit_restore(self.source, saved.name, resume, **kw)
+        self.assertEqual(fingerprint(self.source.parent), fingerprint(saved))
+        self.assertFalse(unresolved(kw["root"]))
+
+    def test_failed_restore_when_rekordbox_opens_between_files(self):
+        from rekord_recovery import commit_restore, prepare_restore, unresolved
+        saved, kw = self.recovery_fixture()
+        preview = prepare_restore(self.source, saved.name, **kw)
+        reopens = lambda: fingerprint(self.source.parent)["master.db"] == preview["target"]["master.db"]
+        with self.assertRaisesRegex(RuntimeError, "Restauration interrompue"):
+            commit_restore(self.source, saved.name, preview, **dict(kw, running=reopens))
+        journal = unresolved(kw["root"])[0][2]
+        self.assertEqual(journal["state"], "interrupted")
+        self.assertEqual(journal["completed"], ["master.db"])
+        self.assertEqual(fingerprint(self.source.parent)["masterPlaylists6.xml"],
+                         preview["current"]["masterPlaylists6.xml"])
+
+    def test_restore_protects_external_analysis_bytes(self):
+        from rekord_recovery import EXTERNAL, commit_restore, external_snapshot, prepare_restore, read_record, write_record
+        saved, kw = self.recovery_fixture()
+        relative = "PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT"
+        folder = self.source.parent / "share" / Path(relative).parent
+        folder.mkdir(parents=True)
+        dat = folder / "ANLZ0000.DAT"
+        ext = folder / "ANLZ0000.EXT"
+        dat.write_bytes(b"synthetic beatgrid")
+        ext.write_bytes(b"synthetic cue data")
+        for db in (self.source, saved / "master.db"):
+            with self.factory(str(db)) as lib, lib.db.engine.begin() as conn:
+                conn.exec_driver_sql("UPDATE djmdContent SET AnalysisDataPath=? WHERE ID='7'", ("/" + relative,))
+        record = read_record(saved / EXTERNAL)
+        record["files"] = fingerprint(saved)
+        record["external"] = external_snapshot(self.source.parent, ["/" + relative])
+        write_record(saved / EXTERNAL, record)
+        preview = prepare_restore(self.source, saved.name, **kw)
+        ext.write_bytes(b"changed externally")
+        with self.assertRaisesRegex(RuntimeError, "Données ANLZ"):
+            commit_restore(self.source, saved.name, preview, **kw)
+        ext.write_bytes(b"synthetic cue data")
+        commit_restore(self.source, saved.name, preview, **kw)
+        self.assertEqual(dat.read_bytes(), b"synthetic beatgrid")
+        self.assertEqual(ext.read_bytes(), b"synthetic cue data")
+
+    def test_restore_fifty_thousand_synthetic_tracks(self):
+        import time
+        from rekord_recovery import commit_restore, prepare_restore
+        saved, kw = self.recovery_fixture(representative=True)
+        start = time.perf_counter()
+        preview = prepare_restore(self.source, saved.name, **kw)
+        simulated = time.perf_counter()
+        self.assertEqual(preview["impact"]["tables"][0]["current"], 50009)
+        commit_restore(self.source, saved.name, preview, **kw)
+        completed = time.perf_counter()
+        self.assertEqual(fingerprint(self.source.parent), fingerprint(saved))
+        print(f"LBR_RECOVERY_BENCHMARK tracks=50009 bytes={(saved / 'master.db').stat().st_size} "
+              f"preview_s={simulated - start:.3f} restore_s={completed - simulated:.3f}", flush=True)
+
+    def test_interrupt_between_two_playlists_records_only_verified_progress(self):
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import backup_root, unresolved
+        items, kw = self.batch_fixture()
+        original = rekordbox.Library.apply
+        def fail_second(lib, plan, *args, **kwargs):
+            if Path(lib.db_path) == self.source and plan.playlist_name == "Alpha second":
+                raise OSError("Interruption simulée entre deux playlists")
+            return original(lib, plan, *args, **kwargs)
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            preview = prepare_batch(self.source, items, False, **kw)
+            with patch.object(rekordbox.Library, "apply", fail_second):
+                with self.assertRaisesRegex(RuntimeError, "Lot interrompu"):
+                    commit_batch(self.source, items, False, preview, **kw)
+            journal = unresolved(backup_root())[0][2]
+            self.assertEqual(journal["completed"], ["Warm Up"])
+            self.assertEqual(journal["targets"], ["Warm Up", "Alpha second"])
+
+    def test_interrupted_import_remains_unverified_and_missing_audio_is_refused(self):
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_batch_import import apply_imports
+        from rekord_recovery import backup_root, unresolved
+        items, kw = self.batch_fixture()
+        def crash_on_import(db, *args):
+            if Path(db) == self.source:
+                raise SystemExit(91)
+            return apply_imports(db, *args)
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "backups")}):
+            preview = prepare_batch(self.source, items, False, destination="playlist", **kw)
+            with patch("rekord_batch_import.apply_imports", side_effect=crash_on_import):
+                with self.assertRaises(SystemExit):
+                    commit_batch(self.source, items, False, preview, destination="playlist", **kw)
+            journal = unresolved(backup_root())[0][2]
+            self.assertEqual(journal["phase"], "import_started")
+            self.assertIsNone(journal["imported"])
+            self.assertEqual(journal["completed"], [])
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        Path(items[0]["m3u"]).write_text(str(self.root / "absent.wav") + "\n", encoding="utf-8")
+        with patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "other-backups")}):
+            with self.assertRaises(OSError):
+                prepare_batch(self.source, items, False, destination="playlist", **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
