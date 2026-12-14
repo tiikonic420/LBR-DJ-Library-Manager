@@ -1,0 +1,2 @@
+# Format de rapport
+Sur la branche d'implémentation, Documentation/ALPHA3_WORK_REPORT.md contient : mission, révision, état REVIEW_READY/BLOCKED, branche, SHA du code testé, URL/ID de PR et runs, résultats par job, artefact et SHA si disponible, liste des changements et tests, limitations, risques, et actions utilisateur requises. Aucun chemin personnel, secret ou donnée réelle. Le Lead écrit ses conclusions dans REVIEW.md sur la branche de coordination. Les commentaires sont facultatifs et ne pilotent pas l'exécution.

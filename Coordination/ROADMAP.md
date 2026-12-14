@@ -1,0 +1,2 @@
+# PERFORMANCE 3.0
+Alpha 2.2 : référence fonctionnelle, import automatique. Alpha 3 : sauvegardes, récupération, restauration qualifiée et dialogues intégrés à la DA. Alpha 4 : performances et grandes bibliothèques. Alpha 5 : réintégration de tous les modules. Beta : qualification complète. RC : stabilisation et distribution. Final : validation humaine. Les étapes suivantes nécessitent une nouvelle directive après validation utilisateur de l'étape courante. Aucun calendrier garanti.

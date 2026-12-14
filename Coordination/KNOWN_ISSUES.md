@@ -1,0 +1,2 @@
+# Limites connues
+Alpha 2.2 : restauration intégrée absente; lot non atomique, récupération après interruption limitée; protection externe ANLZ et export USB après import automatique à qualifier; autres modules volontairement désactivés durant le pilote. Chrome a signalé l'ancien paquet Alpha 2; aucun verdict officiel de réexamen Google établi. La qualification de grandes bibliothèques reste à faire.
