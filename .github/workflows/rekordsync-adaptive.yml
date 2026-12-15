@@ -1,4 +1,4 @@
-name: Alpha 3 release candidate security qualification
+name: Alpha 3.1 release candidate security qualification
 on:
   push:
     branches:
@@ -32,7 +32,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
       LBR_TEST_MODE: '1'
-      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3 portable pilot' }}
+      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.1 portable pilot' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -104,7 +104,7 @@ jobs:
           python -m venv .build-windows/venv313
           if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
           ./Build/build_windows.ps1 -AllowDownloads
-      - name: Prepare portable Alpha 3 pilot (no installer)
+      - name: Prepare portable Alpha 3.1 pilot (no installer)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -112,9 +112,9 @@ jobs:
           $app=Join-Path $payload '_internal/app'
           Set-Content -Encoding ascii "$app/ALPHA2.marker" 'REKORDSYNC PILOT ONLY'
           Set-Content -Encoding ascii "$app/ALPHA3.marker" 'RECOVERY PILOT'
-          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 3'","STAGE = 50")
+          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 3.1'","STAGE = 50")
           @'
-          PERFORMANCE 3.0 ALPHA 3 - TEST SUR PC SECONDAIRE UNIQUEMENT
+          PERFORMANCE 3.0 ALPHA 3.1 - TEST SUR PC SECONDAIRE UNIQUEMENT
           Non signe, sans installation. Fermer LBR habituel et Rekordbox.
           Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
           Profil Alpha separe des reglages habituels. La base Rekordbox reste la vraie base.
@@ -129,7 +129,7 @@ jobs:
           Les autres modules et les ecritures historiques sont desactives pour ce pilote.
           USB, ANLZ et usage en prestation non valides. Ne pas utiliser sur le PC DJ principal.
           '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
-          @{version='PERFORMANCE 3.0 Alpha 3';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          @{version='PERFORMANCE 3.0 Alpha 3.1';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
           & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_batch_sync.py" --help
           if ($LASTEXITCODE -ne 0) { throw 'Packaged adaptive CLI failed' }
           & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_recovery.py" --help
@@ -189,7 +189,7 @@ jobs:
           if ($env:LBR_UPLOAD_ALPHA3_PILOT -eq 'true') {
             $pilot=Join-Path $PWD '.alpha3-pilot'
             New-Item -ItemType Directory -Path $pilot | Out-Null
-            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3-Windows-x64.zip'
+            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.1-Windows-x64.zip'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
             $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha3-zip-verification'
@@ -229,7 +229,7 @@ jobs:
         if: success() && env.LBR_UPLOAD_ALPHA3_PILOT == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.0-Alpha-3-Windows-x64
+          name: LBR-PERFORMANCE-3.0-Alpha-3.1-Windows-x64
           path: .alpha3-pilot/
           include-hidden-files: true
           if-no-files-found: error

@@ -4,7 +4,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
-from studio_dialogs import StudioDialogs, StudioProgress
+from studio_dialogs import StudioActions, StudioDialogs, StudioProgress, fit_dialog, scaled, wrap_title
 
 STATES = {"verified": "Réussie", "pending": "Interrompue (journal en cours)",
           "interrupted": "Interrompue", "unreadable": "Journal illisible",
@@ -95,17 +95,19 @@ class BackupManager:
         self.dialogs = StudioDialogs(app)
         self.rows = {}
         self.win = tk.Toplevel(app)
+        self.win.withdraw()
         self.win.title("Sauvegardes et récupération · RekordSync")
         self.win.transient(app)
-        width = min(965, max(430, app.winfo_screenwidth() - 80))
-        height = min(690, max(330, app.winfo_screenheight() - 140))
-        self.win.geometry(f"{width}x{height}")
-        self.win.minsize(min(530, width), min(330, height))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.win.bind("<Escape>", lambda event: self.close())
-        panel = ttk.Frame(self.win, style="Panel.TFrame", padding=16)
+        padding = scaled(self.win, 16)
+        panel = ttk.Frame(self.win, style="Panel.TFrame", padding=padding)
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text="Sauvegardes et récupération", style="Big.TLabel").pack(anchor="w", pady=(0, 10))
+        footer = StudioActions(panel, align="left")
+        footer.pack(side="bottom", fill="x", pady=(scaled(self.win, 10), 0))
+        title = ttk.Label(panel, text="Sauvegardes et récupération", style="Big.TLabel")
+        title.pack(fill="x", pady=(0, scaled(self.win, 10)))
+        wrap_title(panel, title, 2 * padding + scaled(self.win, 12))
         self.progress = StudioProgress(panel)
         self.progress.pack(fill="x", pady=(0, 9))
 
@@ -136,18 +138,15 @@ class BackupManager:
         self.detail.configure(yscrollcommand=detail_scroll.set)
         self.detail.pack(side="left", fill="both", expand=True, pady=(8, 0))
         detail_scroll.pack(side="right", fill="y", pady=(8, 0))
-        footer = ttk.Frame(panel, style="Panel.TFrame")
-        footer.pack(fill="x", pady=(10, 0))
-        self.refresh_button = ttk.Button(footer, text="Vérifier les sauvegardes", command=self.refresh)
-        self.refresh_button.pack(side="left")
-        self.restore_button = ttk.Button(footer, text="Simuler la restauration",
-                                         style="Orange.TButton", command=self.restore)
-        self.restore_button.pack(side="left", padx=8)
+        self.refresh_button = footer.add("Vérifier les sauvegardes", self.refresh)
+        self.restore_button = footer.add("Simuler la restauration", self.restore, "Orange.TButton")
         self.restore_button.state(["disabled"])
-        self.close_button = ttk.Button(footer, text="Fermer", command=self.close)
-        self.close_button.pack(side="right")
+        self.close_button = footer.add("Fermer", self.close)
         app.theme_scope(self.win)
         app.color_native(self.win)
+        fit_dialog(self.win, app, footer, title, padding=padding,
+                   preferred=(930, 645), content_min=(355, 145))
+        self.win.deiconify()
         self.busy = False
         self.refresh()
 
