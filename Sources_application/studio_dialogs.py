@@ -203,7 +203,17 @@ class StudioDialogs:
         if not win.winfo_viewable():
             win.wait_visibility()
         win.grab_set()
-        buttons[0].focus_set()
+        safe_button = buttons[0]
+
+        def focus_safe_action(event=None):
+            # Windows can send FocusIn to the toplevel after its layout settles.
+            # Keep existing button focus when focus moves within the dialog.
+            if event is None or event.widget is win:
+                safe_button.focus_set()
+
+        win.bind("<FocusIn>", focus_safe_action, add="+")
+        safe_button.focus_set()
+        win.after_idle(focus_safe_action)
         win.wait_window()
         if previous is not None and previous.winfo_exists():
             previous.grab_set()
