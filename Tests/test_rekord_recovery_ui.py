@@ -176,23 +176,25 @@ class DialogTests(unittest.TestCase):
             finally:
                 manager.close()
 
-    def test_escape_and_native_work_area(self):
+    def test_escape_and_return_cancel_with_native_work_area(self):
         area = work_area(self.app)
         self.assertGreater(area[2] - area[0], 300)
         self.assertGreater(area[3] - area[1], 300)
 
-        def escape():
+        def cancel(key):
             win = next((w for w in self.app.winfo_children()
                         if isinstance(w, tk.Toplevel) and w.grab_current() is w), None)
             if win is None:
-                self.app.after(20, escape)
+                self.app.after(20, cancel, key)
                 return
-            win.focus_force()
-            win.event_generate("<Escape>")
+            target = win if key == "Escape" else win.focus_lastfor()
+            target.event_generate(f"<{key}>")
 
-        self.app.after(20, escape)
-        self.assertIs(StudioDialogs(self.app).askyesno("Confirmation", SHORT), False)
-        self.assertIsNone(self.app.grab_current())
+        for key in ("Escape", "Return"):
+            with self.subTest(key=key):
+                self.app.after(20, cancel, key)
+                self.assertIs(StudioDialogs(self.app).askyesno("Confirmation", SHORT), False)
+                self.assertIsNone(self.app.grab_current())
 
     def test_progress_can_start_and_stop(self):
         control = StudioProgress(self.app)

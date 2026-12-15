@@ -189,10 +189,15 @@ class StudioDialogs:
         for index, (label, value) in enumerate(choices):
             style = "TButton" if index == 0 else ("Orange.TButton" if role != "info" else "Blue.TButton")
             button = footer.add(label, lambda v=value: close(v), style)
-            button.bind("<Return>", lambda event, v=value: close(v))
+            def enter_action(event, v=value):
+                close(v)
+                return "break"
+
+            button.bind("<Return>", enter_action)
             buttons.append(button)
         win.protocol("WM_DELETE_WINDOW", lambda: close(choices[0][1]))
         win.bind("<Escape>", lambda event: close(choices[0][1]))
+        win.bind("<Return>", lambda event: close(choices[0][1]))
         self.app.theme_scope(win)
         if hasattr(self.app, "color_native"):
             self.app.color_native(win)
@@ -204,16 +209,11 @@ class StudioDialogs:
             win.wait_visibility()
         win.grab_set()
         safe_button = buttons[0]
-
-        def focus_safe_action(event=None):
-            # Windows can send FocusIn to the toplevel after its layout settles.
-            # Keep existing button focus when focus moves within the dialog.
-            if event is None or event.widget is win:
-                safe_button.focus_set()
-
-        win.bind("<FocusIn>", focus_safe_action, add="+")
-        safe_button.focus_set()
-        win.after_idle(focus_safe_action)
+        if not safe_button.winfo_viewable():
+            safe_button.wait_visibility()
+        # Establish keyboard focus after Windows has mapped the themed action.
+        # The window-wide Return binding still selects the safe action.
+        safe_button.focus_force()
         win.wait_window()
         if previous is not None and previous.winfo_exists():
             previous.grab_set()
