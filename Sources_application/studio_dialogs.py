@@ -204,15 +204,21 @@ class StudioDialogs:
         fit_dialog(win, parent, footer, title_label, title_reserved=title_reserved, padding=padding,
                    preferred=(650, 400 if len(message) > 250 else 295), content_min=(335, 65))
         win.deiconify()
-        win.update_idletasks()
-        if not win.winfo_viewable():
-            win.wait_visibility()
-        win.grab_set()
         safe_button = buttons[0]
-        if not safe_button.winfo_viewable():
-            safe_button.wait_visibility()
-        # Establish keyboard focus after Windows has mapped the themed action.
-        # The window-wide Return binding still selects the safe action.
+        try:
+            if not win.winfo_viewable():
+                win.wait_visibility()
+            # Settle the actual client width and its action rows before input starts.
+            win.update_idletasks()
+            footer.layout(footer.winfo_width())
+            win.update_idletasks()
+            if not safe_button.winfo_viewable():
+                safe_button.wait_visibility()
+        except tk.TclError:
+            if win.winfo_exists():
+                raise
+            return result
+        win.grab_set()
         safe_button.focus_force()
         win.wait_window()
         if previous is not None and previous.winfo_exists():

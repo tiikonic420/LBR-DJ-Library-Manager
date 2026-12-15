@@ -4,6 +4,7 @@ from itertools import combinations, product
 from pathlib import Path
 import sys
 import tempfile
+import time
 import tkinter as tk
 from tkinter import ttk
 import unittest
@@ -85,12 +86,17 @@ class DialogTests(unittest.TestCase):
     def exercise_modal(self, parent, area, name, invoke, cancel_value, count):
         problems = []
         examined = []
+        deadline = time.monotonic() + 5
 
         def inspect():
-            win = next((w for w in parent.winfo_children()
-                        if isinstance(w, tk.Toplevel) and w.grab_current() is w), None)
-            if win is None:
-                self.app.after(20, inspect)
+            win = next((w for w in parent.winfo_children() if isinstance(w, tk.Toplevel)), None)
+            if win is None or win.grab_current() is not win:
+                if time.monotonic() < deadline:
+                    self.app.after(20, inspect)
+                    return
+                problems.append(AssertionError("Le dialogue ne devient pas modal à l’ouverture"))
+                if win is not None:
+                    win.tk.call(win.protocol("WM_DELETE_WINDOW"))
                 return
             try:
                 self.app.update_idletasks()
