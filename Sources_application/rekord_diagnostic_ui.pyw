@@ -39,22 +39,15 @@ PREVIEW_STATUS = {
     "preview_dependencies": "Le XML contient des dépendances ou des divergences hors du périmètre.",
     "preview_xml_format": "Ce format XML sort du périmètre de la simulation.",
     "preview_source_changed": "La source ou le moteur a changé pendant la tentative.",
+    "preview_audio_unverified": "Des pistes actives sont hors ligne ou leurs fichiers sont invérifiables.",
+    "preview_anlz_unverified": "Certaines références d’analyse ANLZ n’ont pas pu être vérifiées.",
+    "preview_unknown_dependency": "Le schéma comprend une référence de playlist inconnue.",
+    "preview_media_changed": "Des fichiers audio ou d’analyse ont changé pendant la simulation.",
     "preview_access": "Impossible d’accéder à un fichier de la simulation.",
     "preview_unverified": "Le moteur n’a pas pu vérifier la simulation.",
 }
-BLOCKER_LABELS = {
-    "preview_active_tracks": "pistes actives",
-    "preview_user_playlists": "playlists utilisateur actives",
-    "preview_anlz_references": "références d’analyse ANLZ",
-}
-
-
 def preview_message(report):
-    if report["code"] == "preview_library_not_empty":
-        reasons = ", ".join(BLOCKER_LABELS[key] for key in report["blockers"])
-        message = f"Simulation refusée. Motifs détectés : {reasons}."
-    else:
-        message = PREVIEW_STATUS.get(report["code"], STATUS.get(report["code"], "Simulation refusée."))
+    message = PREVIEW_STATUS.get(report["code"], STATUS.get(report["code"], "Simulation refusée."))
     return message + " Utilise « Exporter le JSON » pour transmettre ce résultat."
 
 
@@ -163,7 +156,7 @@ def main():
             children = {}
             for key, parent in tree.items():
                 children.setdefault(parent, []).append(key)
-            pending = [(key, "") for key in reversed(children.get("root", []))]
+            pending = [(key, "") for key in reversed(tree) if tree[key] not in tree]
             while pending:
                 key, parent = pending.pop()
                 widget.insert(parent, "end", iid=key, text=key, open=True)

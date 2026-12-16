@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import shutil
 import tempfile
@@ -13,7 +13,7 @@ from rekord_compatibility import FILES, fingerprint
 from rekord_copy_checks import capture, digest_rows
 from rekord_local_sync import sha
 from rekord_diagnostic import (PAIR, SIDECARS, check_pair_identity, database_evidence,
-                               junction, regular, require_clean, xml_nodes)
+                               junction, regular, require_clean, xml_nodes, external_snapshot)
 
 BATCH = "lbr-batch-journal.json"
 RESTORE = "lbr-restore-journal.json"
@@ -203,46 +203,6 @@ def analysis_refs(db, factory):
             "SELECT DISTINCT AnalysisDataPath FROM djmdContent "
             "WHERE COALESCE(rb_local_deleted, 0) = 0 AND AnalysisDataPath IS NOT NULL "
             "AND AnalysisDataPath != '' ORDER BY AnalysisDataPath")]
-
-
-def external_snapshot(directory, refs):
-    """Fingerprint referenced sibling ANLZ files below the database's share directory."""
-    if not refs:
-        return {}
-    share = directory / "share"
-    if not share.is_dir() or junction(share):
-        raise RuntimeError("Dossier ANLZ externe non vérifiable")
-    files = {}
-    for raw in refs:
-        if not isinstance(raw, str):
-            raise RuntimeError("Référence ANLZ d’un type inattendu")
-        relative = PurePosixPath(raw.replace("\\", "/").lstrip("/"))
-        if (".." in relative.parts or ":" in str(relative) or len(relative.parts) < 2
-                or relative.suffix.upper() != ".DAT"):
-            raise RuntimeError("Chemin ANLZ non pris en charge : " + raw)
-        folder = share
-        for part in relative.parts[:-1]:
-            folder = folder / part
-            if not folder.is_dir() or junction(folder):
-                raise RuntimeError("Dossier ANLZ lié ou absent")
-        expected_file = folder / relative.name
-        regular(expected_file)
-        found = False
-        for file in folder.iterdir():
-            if file.stem.casefold() != relative.stem.casefold():
-                continue
-            before = regular(file)
-            key = file.relative_to(share).as_posix()
-            if key not in files:
-                files[key] = sha(file)
-                after = regular(file)
-                if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-                        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
-                    raise RuntimeError("Fichier ANLZ modifié pendant le calcul SHA-256 : " + key)
-            found |= os.path.normcase(file.name) == os.path.normcase(expected_file.name)
-        if not found:
-            raise RuntimeError("Fichier ANLZ référencé introuvable : " + str(relative))
-    return files
 
 
 def record_snapshot(saved, db, hashes, identity, factory, running):

@@ -1,7 +1,8 @@
-"""Rehearse alignment of an empty Rekordbox library, exclusively on a private copy."""
+"""Rehearse alignment of a Rekordbox library, exclusively on a private copy."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import gc
+import hashlib
 import importlib.metadata as metadata
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from rekord_compatibility import PINNED_COMPONENTS, installed_version_evidence, 
 from rekord_copy_checks import capture
 from rekord_diagnostic import (
     PAIR, DiagnosticFailure, check_pair_identity, classify_xml_only,
-    database_evidence, junction, playlist_differences, require_clean, xml_nodes,
+    database_evidence, external_snapshot, junction, playlist_differences, regular, require_clean, xml_nodes,
 )
 
 XML_NAME = "masterPlaylists6.xml"
@@ -86,6 +87,7 @@ def collection_counts(conn, playlists, *, probe_files):
         "active_tracks_availability_unknown",
     ), 0)
     available = set()
+    audio = set()
     drive_types = {}
     if probe_files and os.name == "nt":
         from ctypes import c_uint, c_wchar_p, windll
@@ -119,6 +121,7 @@ def collection_counts(conn, playlists, *, probe_files):
                     continue
                 with path.open("rb"):
                     available.add(path_key(str(path), case_sensitive=False))
+                    audio.add(path)
             except (FileNotFoundError, NotADirectoryError):
                 counts["active_offline_tracks"] += 1
             except (OSError, ValueError):
@@ -132,20 +135,78 @@ def collection_counts(conn, playlists, *, probe_files):
     counts["active_local_distinct_accessible_tracks"] = len(available)
     counts["active_user_playlists"] = len(playlists.keys() - SPECIAL)
     counts["active_special_playlists"] = len(playlists.keys() & SPECIAL)
-    return counts
+    return counts, audio
 
 
-def inspect_copy(db, factory, nodes, report=None):
+def verify_dependency_schema(conn):
+    """Refuse schema extensions introducing unexamined playlist relations."""
+    for name, in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'"):
+        table = '"' + name.replace('"', '""') + '"'
+        for row in conn.exec_driver_sql(f"PRAGMA foreign_key_list({table})"):
+            if row[2].casefold() == "djmdplaylist" and name.casefold() not in {"djmdplaylist", "djmdsongplaylist"}:
+                raise DiagnosticFailure("preview_unknown_dependency", "Relation SQLite de playlist inconnue")
+        if name.casefold() != "djmdsongplaylist" and any(
+            row[1].casefold().replace("_", "") in {"playlistid", "parentplaylistid"}
+            for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+        ):
+            raise DiagnosticFailure("preview_unknown_dependency", "Colonne de référence de playlist inconnue")
+
+
+def verify_xml_forest(nodes):
+    visited = set()
+    for key in nodes:
+        chain = set()
+        while key != "root" and key not in visited:
+            if key in chain:
+                raise DiagnosticFailure("preview_dependencies", "Cycle dans l’arborescence XML")
+            chain.add(key)
+            parent = nodes[key][0]
+            if parent != "root" and (parent not in nodes or nodes[parent][1] != 1):
+                raise DiagnosticFailure("preview_dependencies", "Parent XML absent ou non dossier")
+            key = parent
+        visited.update(chain)
+
+
+def media_manifest(directory, refs, audio):
+    try:
+        analysis = external_snapshot(directory, refs)
+    except (OSError, RuntimeError) as exc:
+        raise DiagnosticFailure("preview_anlz_unverified", "Fichiers ANLZ non vérifiables") from exc
+    media = {}
+    try:
+        for path in audio:
+            # Paths were counted on the inspected copy. Recheck before hashing
+            # and refuse linked storage rather than following an alias.
+            if any(junction(parent) for parent in path.parents):
+                raise OSError("linked ancestor")
+            before = regular(path)
+            with path.open("rb") as stream:
+                media[path] = hashlib.file_digest(stream, "sha256").hexdigest()
+            after = regular(path)
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+                    after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+                raise OSError("changed audio")
+    except (OSError, RuntimeError) as exc:
+        raise DiagnosticFailure("preview_audio_unverified", "Fichiers audio actifs non vérifiables") from exc
+    return analysis, media
+
+
+def inspect_copy(db, factory, nodes, report=None, *, collect_media=False):
     library = factory(str(db))
     try:
         with library as lib:
             protected = capture(lib)
             with lib.db.engine.connect() as conn:
                 devices, active, playlists = database_evidence(conn)
-                counts = collection_counts(conn, playlists, probe_files=report is not None)
+                counts, audio = collection_counts(conn, playlists, probe_files=collect_media or report is not None)
                 diffs = playlist_differences(playlists, nodes)
                 extra = nodes.keys() - playlists.keys()
                 details = classify_xml_only(conn, playlists, nodes)
+                refs = tuple(row[0] for row in conn.exec_driver_sql(
+                    "SELECT DISTINCT AnalysisDataPath FROM djmdContent "
+                    "WHERE COALESCE(AnalysisDataPath, '') != '' ORDER BY AnalysisDataPath"))
+                if extra:
+                    verify_dependency_schema(conn)
                 archived_children = any(str(parent) in extra for parent, in conn.exec_driver_sql(
                     "SELECT ParentID FROM djmdPlaylist"))
     finally:
@@ -156,17 +217,8 @@ def inspect_copy(db, factory, nodes, report=None):
     if not devices:
         raise DiagnosticFailure("library_identity_missing", "Identité SQLite inconnue")
     if not any(diffs.values()):
-        return protected, playlists, devices, active, set()
-    blockers = [code for code, count in (
-        ("preview_active_tracks", counts["active_tracks"]),
-        ("preview_user_playlists", counts["active_user_playlists"]),
-        ("preview_anlz_references", sum(counts[k] for k in (
-            "active_anlz_references", "deleted_anlz_references", "anlz_references_other_marker"))),
-    ) if count]
-    if blockers:
-        if report is not None:
-            report["blockers"] = blockers
-        raise DiagnosticFailure("preview_library_not_empty", "Bibliothèque active ou références ANLZ présentes")
+        return protected, playlists, devices, active, set(), refs, audio
+    verify_xml_forest(nodes)
     if (not extra or any(diffs[k] for k in ("sqlite_only", "parents", "attributes"))
             or extra & SPECIAL or details["xml_only_no_sqlite_row"] != len(extra)
             or any(details[k] for k in (
@@ -174,9 +226,13 @@ def inspect_copy(db, factory, nodes, report=None):
                 "other_song_rows_referencing_xml_only", "matched_xml_children_of_xml_only",
                 "xml_only_missing_or_nonfolder_parent", "xml_only_nodes_in_parent_cycles"))
             or archived_children
-            or any(nodes[key][1] == 4 or nodes[key][0] not in extra | {"root"} for key in extra)):
+            or any(nodes[key][1] == 4 or nodes[key][0] in SPECIAL for key in extra)):
         raise DiagnosticFailure("preview_dependencies", "Divergences ou dépendances XML/SQLite non admissibles")
-    return protected, playlists, devices, active, extra
+    if collect_media and (counts["active_offline_tracks"] or counts["active_tracks_availability_unknown"]):
+        if report is not None:
+            report["blockers"].append("preview_audio_unverified")
+        raise DiagnosticFailure("preview_audio_unverified", "Fichiers audio actifs hors ligne ou non vérifiables")
+    return protected, playlists, devices, active, extra, refs, audio
 
 
 @contextmanager
@@ -193,6 +249,7 @@ def preview_copy(db, factory, running, *, identity=preview_identity, report=None
         target = Path(work)
         copy = target / db.name
         path = target / XML_NAME
+        manifest = None
         try:
             runtime = identity(db)
             for name in PAIR:
@@ -201,12 +258,16 @@ def preview_copy(db, factory, running, *, identity=preview_identity, report=None
             if require_clean(target) != before:
                 raise DiagnosticFailure("preview_copy_changed", "Copie initiale incomplète")
             root, nodes, raw = read_shape(path)
-            protected, playlists, devices, active, extra = inspect_copy(copy, factory, nodes, report)
+            protected, playlists, devices, active, extra, refs, audio = inspect_copy(
+                copy, factory, nodes, report, collect_media=True)
             if require_clean(target) != before:
                 raise DiagnosticFailure("preview_copy_changed", "Copie modifiée pendant l’inspection")
             check = root.find("PRODUCT")
             if check.attrib["Version"] != runtime[0]:
                 raise DiagnosticFailure("preview_identity", "Version du XML différente de la version vérifiée")
+            if extra:
+                manifest = media_manifest(db.parent, refs, audio)
+                verify_source(db, before, runtime, running, identity)
             remaining = {key: value for key, value in nodes.items() if key not in extra}
             container = root.find("PLAYLISTS")
             for item in list(container):
@@ -222,12 +283,14 @@ def preview_copy(db, factory, running, *, identity=preview_identity, report=None
                 raise DiagnosticFailure("preview_xml_changed", "Le XML a changé")
             check_pair_identity(devices, active, playlists, remaining)
             after = require_clean(target)
-            observed, after_playlists, after_devices, _, after_extra = inspect_copy(copy, factory, remaining)
+            observed, after_playlists, after_devices, _, after_extra, after_refs, _ = inspect_copy(copy, factory, remaining)
             if (after["master.db"] != before["master.db"] or observed != protected
-                    or after_playlists != playlists or after_devices != devices or after_extra
+                    or after_playlists != playlists or after_devices != devices or after_extra or after_refs != refs
                     or require_clean(target) != after):
                 raise DiagnosticFailure("preview_copy_changed", "La paire simulée n’a pas été vérifiée")
             verify_source(db, before, runtime, running, identity)
+            if manifest is not None and media_manifest(db.parent, refs, audio) != manifest:
+                raise DiagnosticFailure("preview_media_changed", "Audio ou analyses modifiés pendant la simulation")
             yield copy, {key: nodes[key][0] for key in nodes if key in extra}
         finally:
             unchanged = not running() and require_clean(db.parent) == before
@@ -237,6 +300,8 @@ def preview_copy(db, factory, running, *, identity=preview_identity, report=None
                 raise DiagnosticFailure("preview_source_changed", "Source, moteur ou version modifiés pendant la simulation")
             if runtime is not None:
                 verify_source(db, before, runtime, running, identity)
+            if manifest is not None and media_manifest(db.parent, refs, audio) != manifest:
+                raise DiagnosticFailure("preview_media_changed", "Audio ou analyses modifiés pendant la simulation")
 
 
 def rehearse(db, factory, running, *, identity=preview_identity):

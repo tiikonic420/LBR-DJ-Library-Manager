@@ -1193,9 +1193,9 @@ with (
                 self.fail("Unsafe preview was accepted")
 
         for mode, pattern in (("tombstone", "dépendances"), ("song", "dépendances"),
-                              ("archived_child", "dépendances"), ("track", "Bibliothèque active"),
-                              ("anlz", "ANLZ"), ("cycle", "dépendances"),
-                              ("special", "dépendances"), ("metadata", "hors du périmètre"),
+                              ("archived_child", "dépendances"), ("track", "audio actifs"),
+                              ("anlz", "ANLZ"), ("cycle", "Cycle"),
+                              ("special", "Parent XML"), ("metadata", "hors du périmètre"),
                               ("unsafe", "Déclarations XML")):
             with self.subTest(mode=mode):
                 xml.write_bytes(original)
@@ -1257,12 +1257,12 @@ with (
         media = self.root / "private-track-name.wav"
         media.write_bytes(b"fixture")
         offline = self.root / "private-missing.wav"
-        for mode, reasons in (
-            ("active", ["preview_active_tracks"]),
-            ("playlist", ["preview_user_playlists"]),
-            ("residual", ["preview_anlz_references"]),
-            ("mixed", ["preview_active_tracks", "preview_user_playlists", "preview_anlz_references"]),
-            ("clear", []),
+        for mode, code in (
+            ("active", "preview_audio_unverified"),
+            ("playlist", "preview_dependencies"),
+            ("residual", "preview_anlz_unverified"),
+            ("mixed", "preview_dependencies"),
+            ("clear", "preview_ready"),
         ):
             with self.subTest(mode=mode):
                 with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
@@ -1284,8 +1284,7 @@ with (
                 result, tree = rehearse(self.source, self.factory, rekordbox.is_running,
                                         identity=lambda _: ("7.2.19", {}))
                 self.assertEqual(result["kind"], "repair_preview")
-                self.assertEqual(result["blockers"], reasons)
-                self.assertEqual(result["code"], "preview_library_not_empty" if reasons else "preview_ready")
+                self.assertEqual(result["code"], code)
                 self.assertTrue(result["source_verified_unchanged"])
                 self.assertEqual(datetime.fromisoformat(result["attempted_at_utc"]).utcoffset().total_seconds(), 0)
                 c = result["counts"]
@@ -1302,7 +1301,7 @@ with (
                                  (has_residual,) * 4)
                 self.assertEqual(c["active_anlz_references"], int(mode == "mixed"))
                 self.assertEqual(c["xml_only"], 11)
-                self.assertEqual(len(tree), 0 if reasons else 11)
+                self.assertEqual(len(tree), 11 if code == "preview_ready" else 0)
                 out = self.root / f"{mode}.json"
                 export_report(out, result, self.source)
                 self.assertEqual(json.loads(out.read_text()), result)
@@ -1323,6 +1322,125 @@ with (
         self.assertEqual((second["code"], second["counts"], second_tree), ("rekordbox_open", {}, {}))
         self.assertFalse(second["source_verified_unchanged"])
         self.assertNotEqual(first["attempted_at_utc"], second["attempted_at_utc"])
+
+    def active_repair_fixture(self, track_count):
+        from datetime import datetime
+        from rekord_qualification_seed import write_wav, audio_digest
+        from rekord_batch_import import apply_imports
+        from xml.etree import ElementTree as ET
+
+        entry, xml = self.repair_fixture(11)
+        tracks = [self.root / f"Track {index}.wav" for index in range(track_count)]
+        for path in tracks:
+            write_wav(path)
+        matches = apply_imports(
+            self.source, {"tracks": [{"path": str(path), "sha256": audio_digest(path)}
+                                     for path in tracks], "structure": []},
+            self.factory, rekordbox.is_running,
+        )["tracks"]
+        analysis = []
+        tree = ET.parse(xml)
+        nodes = tree.getroot().find("PLAYLISTS")
+        for key, stamp in ((7777, "9"), (100000, "10")):
+            ET.SubElement(nodes, "NODE", Id=f"{key:X}", ParentId="0", Attribute="0",
+                          Timestamp=stamp, Lib_Type="0", CheckType="0")
+        tree.write(xml, encoding="utf-8", xml_declaration=True)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO djmdPlaylist (ID, Name, ParentID, Seq, Attribute, rb_local_deleted, updated_at) "
+                "VALUES ('7777', 'Keep', 'root', 1, 0, 0, ?), ('100000', 'Special', 'root', 2, 0, 0, ?)",
+                tuple(datetime.fromtimestamp(ms / 1000).isoformat(sep=" ") for ms in (9, 10)))
+            for i, track in enumerate(reversed(matches), 1):
+                conn.exec_driver_sql(
+                    "INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, rb_local_deleted) "
+                    "VALUES (?, '7777', ?, ?, 0)", (str(i), track["id"], i))
+                if i <= 8:
+                    ref = f"PIONEER/USBANLZ/P001/{i:08d}/ANLZ0000.DAT"
+                    target = self.source.parent / "share" / ref
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(f"synthetic beatgrid {i}".encode())
+                    target.with_suffix(".EXT").write_bytes(f"synthetic extended beatgrid {i}".encode())
+                    analysis.extend((target, target.with_suffix(".EXT")))
+                    conn.exec_driver_sql("UPDATE djmdContent SET AnalysisDataPath=?, BPM=? WHERE ID=?",
+                                         (ref, 12500 + i, track["id"]))
+                conn.exec_driver_sql(
+                    "INSERT INTO djmdCue (ID, ContentID, InMsec, rb_local_deleted) VALUES (?, ?, ?, 0)",
+                    (f"c{i}", track["id"], i * 100))
+        return entry, xml, tracks, analysis
+
+    def test_repair_preview_active_library_preserves_playlist_order_cues_anlz_and_import(self):
+        from rekord_repair_preview import preview_copy
+        from rekord_copy_checks import capture
+        from rekord_batch_sync import prepare_batch
+        from rekord_qualification_seed import write_wav
+        from xml.etree import ElementTree as ET
+
+        for count in (4, 11):
+            with self.subTest(count=count):
+                # setUp's scratch folder is private to the test; each fixture owns
+                # a separate source directory so the evidence cannot overlap.
+                if count == 11:
+                    fixture = self.root / "fakelib.py"
+                    spec = importlib.util.spec_from_file_location("repair_synthetic_second", fixture)
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    self.root = self.root / "second"
+                    self.root.mkdir()
+                    self.source = Path(module.make(self.root))
+                    gc.collect()
+                entry, xml, tracks, analyses = self.active_repair_fixture(count)
+                before = fingerprint(self.source.parent)
+                externals = {path: path.read_bytes() for path in tracks + analyses}
+                with self.factory(str(self.source)) as original:
+                    original_records = capture(original)
+                original_nodes = list(ET.parse(xml).getroot().find("PLAYLISTS"))[-2:]
+                requested = self.root / "New.wav"
+                write_wav(requested)
+                m3u = self.root / "new.m3u8"
+                m3u.write_text(f"#EXTM3U\n{requested}\n", encoding="utf-8")
+                with preview_copy(self.source, self.factory, rekordbox.is_running,
+                                  identity=lambda _: ("7.2.19", {})) as (copy, plan):
+                    self.assertEqual(len(plan), 11)
+                    self.assertEqual(sum(p != "root" for p in plan.values()), 8)
+                    self.assertEqual(fingerprint(copy.parent)["master.db"], before["master.db"])
+                    new_nodes = list(ET.parse(copy.with_name(xml.name)).getroot().find("PLAYLISTS"))
+                    self.assertEqual([x.attrib for x in new_nodes], [x.attrib for x in original_nodes])
+                    with self.factory(str(copy)) as repaired:
+                        self.assertEqual(capture(repaired), original_records)
+                    result = prepare_batch(copy, [{"target": "New folder / Import", "m3u": str(m3u)}],
+                                           False, destination="auto", **self.cold_kwargs(entry))
+                    self.assertEqual([x["path"] for x in result["imports"]["tracks"]], [str(requested)])
+                    self.assertNotIn("qualification-audio", str(result))
+                self.assertEqual(fingerprint(self.source.parent), before)
+                self.assertEqual({path: path.read_bytes() for path in externals}, externals)
+
+    def test_repair_preview_detects_external_media_changes_and_unknown_dependencies(self):
+        from rekord_repair_preview import preview_copy, rehearse
+
+        _, _, tracks, analyses = self.active_repair_fixture(3)
+        kw = {"identity": lambda _: ("7.2.19", {})}
+        source = fingerprint(self.source.parent)
+        original = analyses[0].read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "analyses modifiés"):
+            with preview_copy(self.source, self.factory, rekordbox.is_running, **kw):
+                analyses[0].write_bytes(b"changed by fixture")
+        analyses[0].write_bytes(original)
+        self.assertEqual(fingerprint(self.source.parent), source)
+        analyses[0].unlink()
+        report, tree = rehearse(self.source, self.factory, rekordbox.is_running, **kw)
+        self.assertEqual((report["code"], tree), ("preview_anlz_unverified", {}))
+        self.assertTrue(report["source_verified_unchanged"])
+        analyses[0].write_bytes(original)
+        tracks[0].unlink()
+        report, _ = rehearse(self.source, self.factory, rekordbox.is_running, **kw)
+        self.assertEqual(report["code"], "preview_audio_unverified")
+        self.assertEqual(report["counts"]["active_offline_tracks"], 1)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE fixture_unknown (PlaylistID TEXT REFERENCES djmdPlaylist(ID))")
+        changed = fingerprint(self.source.parent)
+        report, _ = rehearse(self.source, self.factory, rekordbox.is_running, **kw)
+        self.assertEqual(report["code"], "preview_unknown_dependency")
+        self.assertEqual(fingerprint(self.source.parent), changed)
 
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
