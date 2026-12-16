@@ -697,6 +697,217 @@ with (
         self.assertEqual(fingerprint(self.source.parent), self.original)
         self.assertEqual(track.read_bytes(), audio)
 
+    def cold_fixture(self, tracks):
+        from xml.etree import ElementTree as ET
+
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO djmdDevice (ID, MasterDBID) VALUES ('7', '42')")
+            conn.exec_driver_sql("INSERT INTO djmdMenuItems (ID, Name, rb_local_usn) VALUES ('70', 'TRACK', 17)")
+            conn.exec_driver_sql("DELETE FROM djmdSongPlaylist")
+            conn.exec_driver_sql("DELETE FROM djmdPlaylist")
+            conn.exec_driver_sql("DELETE FROM djmdCue WHERE CAST(ContentID AS INTEGER) > ?", (tracks,))
+            conn.exec_driver_sql("DELETE FROM djmdContent WHERE CAST(ID AS INTEGER) > ?", (tracks,))
+        xml = self.source.with_name("masterPlaylists6.xml")
+        tree = ET.parse(xml)
+        tree.getroot().find("PLAYLISTS").clear()
+        tree.write(xml, encoding="utf-8", xml_declaration=True)
+
+        # The vendor fixture intentionally uses SQLite without encryption.
+        # Adapt that one constructor in the subprocess; run the actual CLI and gates.
+        entry = self.root / "fixture_cli.py"
+        entry.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'Sources_application')!r})\n"
+            "from rbsync.rekordbox import Library\n"
+            "from rbsync_entry import application_main\n"
+            "original_init = Library.__init__\n"
+            "def fixture_init(self, path, unlock=True):\n"
+            "    return original_init(self, path, unlock=False)\n"
+            "Library.__init__ = fixture_init\n"
+            "raise SystemExit(application_main())\n", encoding="utf-8")
+        self.original = fingerprint(self.source.parent)
+        self.enterContext(patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "cold-backups")}))
+        return entry
+
+    def cold_probe(self, entry, db, *, seed=True):
+        from functools import partial
+        from rekord_compatibility import probe
+        from rbsync import config
+
+        return probe(db, entry, rekordbox.is_running, config.rekordbox_version,
+                     qualification=partial(qualify_copy, library_factory=self.factory),
+                     factory=self.factory if seed else None)
+
+    def test_real_upstream_shortage_and_cold_qualification_zero_through_eight(self):
+        import sqlite3
+        from rekord_compatibility import CHECKS
+
+        entry = self.cold_fixture(8)
+        music = self.root / "Music"
+        for count in range(8, -1, -1):
+            with self.subTest(local_tracks=count):
+                with sqlite3.connect(self.source) as conn:
+                    conn.execute("DELETE FROM djmdCue WHERE CAST(ContentID AS INTEGER) > ?", (count,))
+                    conn.execute("DELETE FROM djmdContent WHERE CAST(ID AS INTEGER) > ?", (count,))
+                before = fingerprint(self.source.parent)
+                if count < 8:
+                    pre_fix = self.cold_probe(entry, self.source, seed=False)
+                    self.assertFalse(pre_fix["playlist_selftest_passed"])
+                    self.assertIn("SKIP: need at least 8 tracks", pre_fix["output"])
+                report = self.cold_probe(entry, self.source)
+                self.assertTrue(report["playlist_selftest_passed"], report["output"])
+                self.assertEqual(report["local_track_count_capped_at_8"], count)
+                self.assertEqual(report["qualification_mode"], "existing_library" if count == 8 else "cold_start")
+                self.assertTrue(all(f"[PASS] {check}" in report["output"] for check in CHECKS))
+                checks = report["extended_playlist_checks"]
+                self.assertTrue(all(checks[k] for k in (
+                    "creation_verified", "update_verified", "reorder_verified", "integrity_verified")))
+                self.assertEqual(checks["protected_tables"]["djmdContent"]["rows"], count if count == 8 else count + 8)
+                self.assertEqual(fingerprint(self.source.parent), before)
+                self.assertTrue(all(p.read_bytes() == b"" for p in music.iterdir()))
+
+    def test_offline_and_ambiguous_source_tracks_do_not_seed_the_real_plan(self):
+        from rekord_batch_sync import prepare_batch
+
+        entry = self.cold_fixture(8)
+        music = self.root / "Music"
+        (music / "t2.mp3").unlink()
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE djmdContent SET FolderPath=? WHERE ID='4'", (str(music / "t3.mp3"),))
+        before = fingerprint(self.source.parent)
+        report = self.cold_probe(entry, self.source)
+        self.assertTrue(report["playlist_selftest_passed"], report["output"])
+        self.assertEqual(report["local_track_count_capped_at_8"], 5)
+        self.assertEqual(report["qualification_mode"], "cold_start")
+        m3u = self.root / "bad.m3u8"
+        for name, message in (("t2.mp3", "hors ligne"), ("t3.mp3", "double ou ambigu")):
+            with self.subTest(name=name):
+                m3u.write_text(f"#EXTM3U\n{music / name}\n", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, message):
+                    prepare_batch(self.source, [{"target": "Imported", "m3u": str(m3u)}],
+                                  False, destination="auto", **self.cold_kwargs(entry))
+                self.assertEqual(fingerprint(self.source.parent), before)
+
+    def cold_kwargs(self, entry):
+        return dict(
+            identity={"version": "7.2.19", "installed_version": "7.3.0",
+                      "product_version": "7.3.0.0379", "file_version": "7.3.0.0"},
+            factory=self.factory, running=rekordbox.is_running,
+            qualifier=lambda db: self.cold_probe(entry, db),
+        )
+
+    def cold_batch(self):
+        from rekord_qualification_seed import write_wav
+        from rekord_batch_sync import prepare_batch
+
+        entry = self.cold_fixture(0)
+        kw = self.cold_kwargs(entry)
+        tracks = [self.root / "Music" / f"Import {n}.wav" for n in (1, 2)]
+        for path in tracks:
+            write_wav(path)
+        items = []
+        for n, order in enumerate((tracks, tracks[::-1])):
+            m3u = self.root / f"import-{n}.m3u8"
+            m3u.write_text("#EXTM3U\n" + "\n".join(map(str, order)) + "\n", encoding="utf-8")
+            items.append({"target": f"Set / Import {n}", "m3u": str(m3u)})
+        preview = prepare_batch(self.source, items, False, destination="auto", **kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertEqual([x["path"] for x in preview["imports"]["tracks"]], list(map(str, tracks)))
+        self.assertEqual(len(preview["imports"]["structure"]), 3)
+        return items, tracks, preview, kw
+
+    def test_cold_batch_preview_commit_idempotence_and_restore_to_empty(self):
+        import json
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import backup_root, commit_restore, prepare_restore
+        from rbsync.paths import path_key
+
+        items, tracks, preview, kw = self.cold_batch()
+        self.assertNotIn("qualification-audio", json.dumps(preview))
+        original_audio = [p.read_bytes() for p in tracks]
+        tracks[0].write_bytes(original_audio[0] + b"changed")
+        with self.assertRaisesRegex(RuntimeError, "Aperçu modifié"):
+            commit_batch(self.source, items, False, preview, destination="auto", **kw)
+        tracks[0].write_bytes(original_audio[0])
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        original_xml = xml.read_bytes()
+        xml.write_bytes(original_xml + b"\n")
+        changed = fingerprint(self.source.parent)
+        with self.assertRaisesRegex(RuntimeError, "Bibliothèque modifiée"):
+            commit_batch(self.source, items, False, preview, destination="auto", **kw)
+        self.assertEqual(fingerprint(self.source.parent), changed)
+        xml.write_bytes(original_xml)
+        self.assertFalse(backup_root().exists())
+        result = commit_batch(self.source, items, False, preview, destination="auto", **kw)
+        saved = Path(result["backup"])
+        self.assertEqual(fingerprint(saved), self.original)
+        self.assertNotIn("qualification-audio", Path(result["journal"]).read_text(encoding="utf-8"))
+        with self.factory(str(self.source)) as lib:
+            self.assertEqual({track.title for track in lib.collection()}, {p.stem for p in tracks})
+            self.assertEqual(len({track.id for track in lib.collection()}), 2)
+            for item, order in zip(items, (tracks, tracks[::-1])):
+                playlist = lib.resolve(item["target"]).matches[0]
+                self.assertEqual([path_key(e.track.path, False) for e in lib.entries(playlist)],
+                                 [path_key(str(path), False) for path in order])
+        again = prepare_batch(self.source, items, False, destination="auto", **kw)
+        self.assertEqual(again["imports"], {"tracks": [], "structure": []})
+        restore_kw = {key: value for key, value in kw.items() if key != "qualifier"}
+        restore_kw["root"] = backup_root()
+        restore = prepare_restore(self.source, saved.name, **restore_kw)
+        commit_restore(self.source, saved.name, restore, **restore_kw)
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertEqual([p.read_bytes() for p in tracks], original_audio)
+
+    def test_interrupted_first_import_can_restore_empty_library(self):
+        from rekord_batch_import import apply_imports
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_recovery import backup_root, commit_restore, prepare_restore, unresolved
+
+        items, tracks, preview, kw = self.cold_batch()
+        audio_before = [p.read_bytes() for p in tracks]
+
+        def crash_on_import(db, *args):
+            result = apply_imports(db, *args)
+            if db == self.source:
+                raise SystemExit(91)
+            return result
+
+        with patch("rekord_batch_import.apply_imports", side_effect=crash_on_import):
+            with self.assertRaises(SystemExit):
+                commit_batch(self.source, items, False, preview, destination="auto", **kw)
+        root = backup_root()
+        identifier, kind, journal = unresolved(root)[0]
+        self.assertEqual((kind, journal["phase"], journal["completed"]), ("batch", "import_started", []))
+        with self.assertRaisesRegex(RuntimeError, "interrompu"):
+            prepare_batch(self.source, items, False, destination="auto", **kw)
+        restore_kw = {key: value for key, value in kw.items() if key != "qualifier"}
+        restore_kw["root"] = root
+        restore = prepare_restore(self.source, identifier, **restore_kw)
+        commit_restore(self.source, identifier, restore, **restore_kw)
+        self.assertFalse(unresolved(root))
+        self.assertEqual(fingerprint(self.source.parent), self.original)
+        self.assertEqual([p.read_bytes() for p in tracks], audio_before)
+
+    def test_cold_seed_or_selftest_failure_never_authorizes_a_plan(self):
+        from rekord_local_sync import require_qualification
+
+        entry = self.cold_fixture(0)
+        with patch("rekord_batch_import.apply_imports", side_effect=OSError("private/file")):
+            with self.assertRaisesRegex(RuntimeError, "[Ii]mport de test non vérifié") as failure:
+                self.cold_probe(entry, self.source)
+            self.assertNotIn("private/file", str(failure.exception))
+        entry.write_text("raise SystemExit(1)\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "les dix contrôles"):
+            kw = self.cold_kwargs(entry)
+            require_qualification(self.source, kw["identity"], kw["qualifier"])
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("DELETE FROM djmdDevice")
+        unidentified = fingerprint(self.source.parent)
+        with self.assertRaisesRegex(RuntimeError, "[Ii]dentité"):
+            self.cold_probe(entry, self.source)
+        self.assertEqual(fingerprint(self.source.parent), unidentified)
+
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
         items, kw = self.batch_fixture()

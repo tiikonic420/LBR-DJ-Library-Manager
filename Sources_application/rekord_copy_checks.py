@@ -69,7 +69,7 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=(),
     return {"schema": schema, "protected": tables}
 
 
-def qualify_copy(db, *, live_source, library_factory=None, running=None):
+def qualify_copy(db, *, live_source, library_factory=None, running=None, select_tracks=None):
     """Create/update/reorder a new unique playlist on an explicitly separate copy.
 
     All existing tracks, cue records, associated file records and unrelated playlists
@@ -94,7 +94,7 @@ def qualify_copy(db, *, live_source, library_factory=None, running=None):
 
     with library_factory(str(db)) as lib:
         before = capture(lib)
-        tracks = _pick_tracks(lib, 8)
+        tracks = (select_tracks or _pick_tracks)(lib, 8)
         if len(tracks) != 8 or len({t.id for t in tracks}) != 8:
             raise RuntimeError("Huit morceaux locaux distincts sont nécessaires")
         if lib.resolve(name).matches:

@@ -76,7 +76,7 @@ def runtime_identity(db):
             digest.update(json.dumps([name, str(file), sha(path)], ensure_ascii=True).encode("ascii"))
     for name in ("rekord_local_sync.py", "rekord_copy_checks.py",
                  "rekord_compatibility.py", "rbsync_entry.py", "rekord_batch_sync.py",
-                 "rekord_batch_import.py", "rekord_recovery.py"):
+                 "rekord_batch_import.py", "rekord_recovery.py", "rekord_qualification_seed.py"):
         digest.update((name + sha(Path(__file__).with_name(name))).encode("ascii"))
     return {"version": version, "components": components, "engine_sha256": digest.hexdigest(),
             "installed_version": evidence["version"],
@@ -169,17 +169,24 @@ def check_m3u(m3u, expected):
 def qualify_runtime(db):
     from rbsync import config, rekordbox
     return probe(db, Path(__file__).with_name("rbsync_entry.py"),
-                 rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
+                 rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy,
+                 factory=rekordbox.Library)
 
 
 def require_qualification(db, identity, qualifier):
     report = qualifier(db)
     extended = report.get("extended_playlist_checks") or {}
     checks = ("creation_verified", "update_verified", "reorder_verified", "integrity_verified")
-    if (report.get("playlist_selftest_passed") is not True
-            or report.get("rekordbox_library_version") != identity["version"]
-            or not all(extended.get(k) is True for k in checks)):
-        raise RuntimeError("Qualification générale non réussie")
+    if report.get("playlist_selftest_passed") is not True:
+        count = report.get("local_track_count_capped_at_8")
+        if report.get("qualification_mode") == "cold_start" and type(count) is int:
+            raise RuntimeError(f"Qualification à froid ({count} piste(s) locale(s) distincte(s)) : "
+                               "les dix contrôles du moteur n’ont pas tous réussi")
+        raise RuntimeError("Qualification générale non réussie : autotest du moteur incomplet ou en échec")
+    if report.get("rekordbox_library_version") != identity["version"]:
+        raise RuntimeError("Qualification : la version de la bibliothèque a changé")
+    if not all(extended.get(k) is True for k in checks):
+        raise RuntimeError("Qualification : contrôles étendus de playlist incomplets")
     return extended
 
 
