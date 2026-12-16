@@ -6,3 +6,5 @@ Alpha 2.2 : restauration intégrée absente; lot non atomique, récupération ap
 - Alpha 3.2 r1 : le démarrage à froid atteint le contrôle de paire/identité mais le refuse sur la bibliothèque de test réelle. Le message générique ne distingue pas la cause. A3-002 r2 en cours de coordination, aucune suppression de fichiers ni désactivation des gardes.
 
 - Diagnostic réel Alpha 3.2 : neuf entrées XML-only, zéro autre écart, source inchangée. Cause du décalage à classifier (tombstones ou autres); ne pas ignorer ni supprimer arbitrairement les nœuds.
+
+- Alpha 3.3 A3-003 : divergence XML-only sans ligne SQLite, cause de création/variation non démontrée. Développement approuvé pour réconciliation contrôlée du cas borné ; conserver blocage si sûreté ou retour arrière non démontrable.

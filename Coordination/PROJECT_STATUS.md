@@ -17,3 +17,6 @@ A3-002 r2 : diagnostic livré et exécuté; divergence de neuf nœuds XML sans c
 
 ## Retour diagnostic r3
 A3-002 r3 BLOCKED : onze nœuds XML sans aucune ligne SQLite correspondante et sans référence de chanson ou enfant SQLite actif détecté. Rapport anonymisé reçu ; nouvelle décision humaine nécessaire avant toute mission supplémentaire. Alpha 4 suspendue.
+
+## Alpha 3.3 — Smart Library Repair
+Orientation validée par le propriétaire. Mission A3-003 r1 READY sur feature/alpha3-recovery-engine, tests synthétiques uniquement, qualification et validation réelle ultérieures obligatoires. A3-002 r3 conservée BLOCKED. Alpha 4 suspendue.
