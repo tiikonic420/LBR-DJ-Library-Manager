@@ -1,4 +1,4 @@
-name: Alpha 3.2 read-only diagnostic security qualification
+name: Alpha 3.2 r3 read-only diagnostic security qualification
 on:
   push:
     branches:
@@ -32,7 +32,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
       LBR_TEST_MODE: '1'
-      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.2 read-only diagnostic' }}
+      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.2 r3 read-only diagnostic' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -115,14 +115,14 @@ jobs:
           Copy-Item Sources_application/rekord_diagnostic.py,Sources_application/rekord_copy_checks.py $app
           Copy-Item Sources_application/rekord_diagnostic_ui.pyw "$app/start.pyw"
           @'
-          PERFORMANCE 3.0 ALPHA 3.2 - DIAGNOSTIC REKORDBOX
+          PERFORMANCE 3.0 ALPHA 3.2 - DIAGNOSTIC REKORDBOX R3
           Non signe, sans installation. Fermer LBR habituel et Rekordbox.
           Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
           Cliquer sur Verifier la bibliotheque puis Exporter le JSON.
           Le rapport contient des codes de diagnostic et des compteurs.
           Ce pilote effectue le diagnostic sur copie temporaire et ne lance aucun import ni restauration.
           '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
-          @{version='PERFORMANCE 3.0 Alpha 3.2 diagnostic';scope='read-only RekordSync diagnostic';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          @{version='PERFORMANCE 3.0 Alpha 3.2 diagnostic r3';scope='read-only RekordSync diagnostic';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
           & "$payload/_internal/python/python.exe" -I -B "$app/start.pyw" --self-check
           if ($LASTEXITCODE -ne 0) { throw 'Packaged diagnostic UI failed' }
           Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
@@ -180,7 +180,7 @@ jobs:
           if ($env:LBR_UPLOAD_ALPHA3_PILOT -eq 'true') {
             $pilot=Join-Path $PWD '.alpha3-pilot'
             New-Item -ItemType Directory -Path $pilot | Out-Null
-            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-Windows-x64.zip'
+            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-r3-Windows-x64.zip'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
             $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha3-zip-verification'
@@ -220,7 +220,7 @@ jobs:
         if: success() && env.LBR_UPLOAD_ALPHA3_PILOT == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-Windows-x64
+          name: LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-r3-Windows-x64
           path: .alpha3-pilot/
           include-hidden-files: true
           if-no-files-found: error

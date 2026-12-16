@@ -920,7 +920,7 @@ with (
             conn.exec_driver_sql("UPDATE djmdDevice SET MasterDBID=''")
         before = fingerprint(self.source.parent)
         report = diagnose(self.source, self.factory, rekordbox.is_running)
-        self.assertEqual(report, {"format": 1, "code": "library_identity_missing",
+        self.assertEqual(report, {"format": 2, "code": "library_identity_missing",
                                   "counts": {"active_devices": 1, "devices_with_master_id": 0},
                                   "source_verified_unchanged": True})
         self.assertEqual(fingerprint(self.source.parent), before)
@@ -953,8 +953,10 @@ with (
                 self.assertEqual(report["code"], code)
                 self.assertTrue(report["source_verified_unchanged"])
                 if code == "xml_sqlite_mismatch":
-                    self.assertEqual(report["counts"], {"xml_only": 1, "sqlite_only": 0,
-                                                       "parents": 0, "attributes": 0})
+                    counts = report["counts"]
+                    self.assertEqual({key: counts[key] for key in ("xml_only", "sqlite_only", "parents", "attributes")},
+                                     {"xml_only": 1, "sqlite_only": 0, "parents": 0, "attributes": 0})
+                    self.assertEqual(counts["xml_only_no_sqlite_row"], 1)
                 self.assertEqual(fingerprint(self.source.parent), before)
         with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
             conn.exec_driver_sql("ALTER TABLE djmdDevice RENAME COLUMN MasterDBID TO OtherID")
@@ -1003,6 +1005,77 @@ with (
         self.assertEqual(result["code"], "xml_sqlite_mismatch")
         self.assertEqual(result["counts"]["sqlite_only"], 1)
         self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_diagnostic_classifies_nine_xml_only_nodes_and_keeps_write_gate_closed(self):
+        import json
+        from rekord_diagnostic import diagnose
+        from rekord_recovery import describe
+        from xml.etree import ElementTree as ET
+
+        self.cold_fixture(0)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        ids = tuple(range(91001, 91010))
+        for mode, expected in (
+            ("tombstones", (9, 0, 0, 0)),
+            ("absent", (0, 9, 0, 0)),
+            ("mixed", (4, 4, 1, 0)),
+            ("contradictory", (8, 0, 0, 1)),
+        ):
+            with self.subTest(mode=mode):
+                tree = ET.parse(xml)
+                nodes = tree.getroot().find("PLAYLISTS")
+                nodes.clear()
+                xml_ids = (*ids[:-1], 200000) if mode == "mixed" else ids
+                for index, key in enumerate(xml_ids):
+                    parent = 0
+                    if mode == "contradictory":
+                        parent = ids[1] if index == 0 else ids[0] if index == 1 else 0
+                    ET.SubElement(nodes, "NODE", Id=f"{key:X}", ParentId=f"{parent:X}",
+                                  Attribute="1" if index < 2 else "0")
+                if mode == "contradictory":
+                    ET.SubElement(nodes, "NODE", Id="7B", ParentId=f"{ids[0]:X}", Attribute="0")
+                tree.write(xml, encoding="utf-8", xml_declaration=True)
+                with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+                    conn.exec_driver_sql("DELETE FROM djmdSongPlaylist")
+                    conn.exec_driver_sql("DELETE FROM djmdPlaylist")
+                    for index, key in enumerate(xml_ids[:9 if mode in ("tombstones", "contradictory")
+                                                         else 4 if mode == "mixed" else 0]):
+                        conn.exec_driver_sql(
+                            "INSERT INTO djmdPlaylist (ID, ParentID, Attribute, rb_local_deleted) VALUES (?, ?, ?, ?)",
+                            (str(key), "root", int(index < 2), 2 if mode == "contradictory" and index == 8 else 1))
+                    if mode == "contradictory":
+                        conn.exec_driver_sql(
+                            "INSERT INTO djmdPlaylist (ID, ParentID, Attribute, rb_local_deleted) "
+                            "VALUES ('123', ?, 0, 0)", (str(ids[0]),))
+                        conn.exec_driver_sql(
+                            "INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, rb_local_deleted) "
+                            "VALUES ('private-song', ?, '57', 1, 0), ('deleted-song', ?, '57', 2, 1)",
+                            (str(ids[0]), str(ids[1])))
+                before = fingerprint(self.source.parent)
+                report = diagnose(self.source, self.factory, rekordbox.is_running)
+                self.assertEqual(report["code"], "xml_sqlite_mismatch")
+                counts = report["counts"]
+                self.assertEqual(counts["xml_only"], 9)
+                self.assertEqual(tuple(counts[key] for key in ("xml_only_tombstone", "xml_only_no_sqlite_row",
+                                                               "xml_only_special", "xml_only_other_marker")),
+                                 expected)
+                if mode == "contradictory":
+                    for key, count in {
+                        "active_song_rows_referencing_xml_only": 1,
+                        "deleted_song_rows_referencing_xml_only": 1,
+                        "active_sqlite_children_of_xml_only": 1,
+                        "matched_xml_children_of_xml_only": 1,
+                        "xml_only_children_of_xml_only": 2,
+                        "xml_only_nodes_in_parent_cycles": 2,
+                        "tombstones_with_different_parent": 2,
+                    }.items():
+                        self.assertEqual(counts[key], count, key)
+                self.assertTrue(report["source_verified_unchanged"])
+                for private in (str(self.source), str(ids[0]), "private-song"):
+                    self.assertNotIn(private, json.dumps(report))
+                with self.assertRaisesRegex(RuntimeError, "Incohérence"):
+                    describe(self.source, self.factory)
+                self.assertEqual(fingerprint(self.source.parent), before)
 
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch

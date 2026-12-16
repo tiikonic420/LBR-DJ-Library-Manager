@@ -117,6 +117,70 @@ def database_evidence(conn):
     return devices, active, playlists
 
 
+def classify_xml_only(conn, playlists, xml):
+    """Describe XML-only nodes without inferring which ones can be removed."""
+    extra = xml.keys() - playlists.keys()
+    if not extra:
+        return {}
+    counts = dict.fromkeys((
+        "xml_only_tombstone", "xml_only_no_sqlite_row", "xml_only_special",
+        "xml_only_other_marker", "tombstones_with_different_parent",
+        "tombstones_with_different_attribute", "active_song_rows_referencing_xml_only",
+        "deleted_song_rows_referencing_xml_only", "other_song_rows_referencing_xml_only",
+        "active_sqlite_children_of_xml_only", "matched_xml_children_of_xml_only",
+        "xml_only_children_of_xml_only", "xml_only_missing_or_nonfolder_parent",
+        "xml_only_nodes_in_parent_cycles",
+    ), 0)
+    rows = {str(identifier): (str(parent), kind, marker)
+            for identifier, parent, kind, marker in conn.exec_driver_sql(
+                "SELECT ID, ParentID, Attribute, rb_local_deleted FROM djmdPlaylist")
+            if str(identifier) in extra}
+    for key in extra:
+        row = rows.get(key)
+        if key in {"100000", "200000"}:
+            counts["xml_only_special"] += 1
+        elif row is None:
+            counts["xml_only_no_sqlite_row"] += 1
+        elif row[2] == 1:
+            counts["xml_only_tombstone"] += 1
+            counts["tombstones_with_different_parent"] += row[0] != xml[key][0]
+            counts["tombstones_with_different_attribute"] += row[1] != xml[key][1]
+        else:
+            counts["xml_only_other_marker"] += 1
+        parent = xml[key][0]
+        if parent != "root" and (parent not in xml or xml[parent][1] != 1):
+            counts["xml_only_missing_or_nonfolder_parent"] += 1
+
+    for pid, marker in conn.exec_driver_sql(
+        "SELECT PlaylistID, rb_local_deleted FROM djmdSongPlaylist"
+    ):
+        if str(pid) in extra:
+            if marker == 1:
+                counts["deleted_song_rows_referencing_xml_only"] += 1
+            elif marker is None or marker == 0:
+                counts["active_song_rows_referencing_xml_only"] += 1
+            else:
+                counts["other_song_rows_referencing_xml_only"] += 1
+    counts["active_sqlite_children_of_xml_only"] = sum(parent in extra for parent, _ in playlists.values())
+    for key, (parent, _) in xml.items():
+        if parent in extra:
+            counter = "xml_only_children_of_xml_only" if key in extra else "matched_xml_children_of_xml_only"
+            counts[counter] += 1
+
+    # A parent chain can enter a previously visited chain or close a cycle.
+    visited = set()
+    for key in xml:
+        chain = {}
+        while key in xml and key not in visited and key not in chain:
+            chain[key] = len(chain)
+            key = xml[key][0]
+        if key in chain:
+            counts["xml_only_nodes_in_parent_cycles"] += sum(
+                node in extra and position >= chain[key] for node, position in chain.items())
+        visited.update(chain)
+    return counts
+
+
 def check_pair_identity(devices, active, playlists, xml):
     if not devices:
         raise DiagnosticFailure("library_identity_missing", "Identité inconnue : aucun MasterDBID actif exploitable",
@@ -130,7 +194,7 @@ def check_pair_identity(devices, active, playlists, xml):
 
 def diagnose(db, factory, running):
     """Report only fixed codes and numeric counts. The engine only opens a private copy."""
-    report = {"format": 1, "code": "not_checked", "counts": {}, "source_verified_unchanged": False}
+    report = {"format": 2, "code": "not_checked", "counts": {}, "source_verified_unchanged": False}
     phase = "source_access"
     try:
         if running():
@@ -156,6 +220,7 @@ def diagnose(db, factory, running):
                         capture(lib)
                         with lib.db.engine.connect() as conn:
                             devices, active, playlists = database_evidence(conn)
+                            details = classify_xml_only(conn, playlists, xml) if devices else {}
                 finally:
                     # The pinned engine closes its session but leaves a connection
                     # pool alive. Release handles before verifying or deleting the copy.
@@ -169,7 +234,12 @@ def diagnose(db, factory, running):
                     if exc.code == "sqlite_sidecars":
                         raise DiagnosticFailure("copy_sqlite_sidecars", "Journal SQLite présent sur la copie") from exc
                     raise
-                report["counts"] = check_pair_identity(devices, active, playlists, xml)
+                try:
+                    report["counts"] = check_pair_identity(devices, active, playlists, xml)
+                except DiagnosticFailure as exc:
+                    if exc.code == "xml_sqlite_mismatch":
+                        exc.counts.update(details)
+                    raise
                 report["code"] = "checks_passed"
             finally:
                 try:

@@ -25,7 +25,7 @@ STATUS = {
     "xml_directives": "Le XML contient des déclarations non prises en charge.",
     "xml_parse": "Le XML des playlists est illisible.",
     "xml_structure": "La structure du XML des playlists est inattendue.",
-    "xml_sqlite_mismatch": "Des playlists, parents ou attributs divergent entre SQLite et le XML.",
+    "xml_sqlite_mismatch": "SQLite et XML divergent. Le JSON détaille les lignes supprimées, absentes et les références actives.",
     "source_changed": "L’état de la bibliothèque a changé ou n’a pas pu être revérifié.",
     "rekordbox_open": "Ferme Rekordbox avant de relancer le diagnostic.",
 }
