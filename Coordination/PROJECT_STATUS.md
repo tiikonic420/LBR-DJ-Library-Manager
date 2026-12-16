@@ -8,3 +8,6 @@ Alpha 3 r2 : tests utilisateur validés selon son retour, défaut d'affichage de
 
 ## Mise à jour du 16 décembre 2026
 Alpha 3.1 : validation des tests demandés déclarée par l'utilisateur, nouveau scénario de bibliothèque vide bloqué. A3-001 terminé; A3-002 r1 READY pour Alpha 3.2 sur la même branche. Alpha 4 reste suspendue à la validation du correctif.
+
+## Retour Alpha 3.2
+A3-002 r1 : candidat livré, test utilisateur sur bibliothèque vide bloqué par contrôle identité/cohérence SQLite/XML. A3-002 r2 READY : diagnostic et correctif ciblés, aucune promotion.
