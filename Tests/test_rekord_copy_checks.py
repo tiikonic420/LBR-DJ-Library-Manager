@@ -515,13 +515,15 @@ with (
 
     def test_batch_preserves_backup_and_database_when_analysis_cannot_be_verified(self):
         from rekord_batch_sync import commit_batch, prepare_batch
-        from rekord_recovery import BATCH, EXTERNAL, backup_root, read_record, sha
+        from rekord_recovery import BATCH, EXTERNAL, backup_root, read_record
         items, kw, dat = self.batch_analysis_fixture()
         before = fingerprint(self.source.parent)
-        def deny_file(path):
+        open_path = Path.open
+
+        def deny_file(path, *args, **kwargs):
             if path == dat:
                 raise PermissionError("test ANLZ inaccessible")
-            return sha(path)
+            return open_path(path, *args, **kwargs)
 
         for mode in ("missing", "inaccessible", "evaluation"):
             with self.subTest(mode=mode), patch.dict(
@@ -535,7 +537,7 @@ with (
                         with patch("rekord_recovery.analysis_refs", side_effect=RuntimeError("test évaluation")):
                             commit_batch(self.source, items, False, preview, **kw)
                     elif mode == "inaccessible":
-                        with patch("rekord_recovery.sha", side_effect=deny_file):
+                        with patch.object(Path, "open", deny_file):
                             commit_batch(self.source, items, False, preview, **kw)
                     else:
                         commit_batch(self.source, items, False, preview, **kw)
