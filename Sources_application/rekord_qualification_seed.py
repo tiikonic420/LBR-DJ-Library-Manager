@@ -36,13 +36,16 @@ def write_wav(path):
 def seed_copy(db, factory, running):
     """Call only on the private same-library copy owned by the probe."""
     from rekord_batch_import import apply_imports
+    from rekord_diagnostic import DiagnosticFailure
     from rekord_recovery import describe, require_clean
 
     try:
         files = require_clean(db.parent)
         before = describe(db, factory)
+    except DiagnosticFailure as exc:
+        raise RuntimeError(f"{exc} [{exc.code}]") from exc
     except Exception as exc:
-        raise RuntimeError("Identité ou cohérence SQLite/XML de la copie non vérifiée") from exc
+        raise RuntimeError("Accès ou intégrité SQLite de la copie non vérifié [sqlite_access]") from exc
     audio = db.parent / "qualification-audio"
     audio.mkdir()
     prefix = uuid.uuid4().hex

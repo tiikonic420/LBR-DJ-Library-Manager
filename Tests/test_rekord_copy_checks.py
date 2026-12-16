@@ -912,6 +912,98 @@ with (
             self.cold_probe(entry, self.source)
         self.assertEqual(fingerprint(self.source.parent), unidentified)
 
+    def test_diagnostic_reports_missing_identity_without_private_values(self):
+        import json
+        from rekord_diagnostic import diagnose, export_report
+        self.cold_fixture(0)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE djmdDevice SET MasterDBID=''")
+        before = fingerprint(self.source.parent)
+        report = diagnose(self.source, self.factory, rekordbox.is_running)
+        self.assertEqual(report, {"format": 1, "code": "library_identity_missing",
+                                  "counts": {"active_devices": 1, "devices_with_master_id": 0},
+                                  "source_verified_unchanged": True})
+        self.assertEqual(fingerprint(self.source.parent), before)
+        self.assertNotIn(str(self.root), json.dumps(report))
+        out = self.root / "diagnostic.json"
+        export_report(out, report, self.source)
+        self.assertEqual(json.loads(out.read_text()), report)
+        with self.assertRaises(FileExistsError):
+            export_report(out, report, self.source)
+        with self.assertRaises(ValueError):
+            export_report(self.source.with_name("diagnostic.json"), report, self.source)
+
+    def test_diagnostic_distinguishes_xml_and_sqlite_failures(self):
+        from rekord_diagnostic import diagnose
+        self.cold_fixture(0)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        for raw, code in (
+            (b'<MASTER_PLAYLIST><PLAYLISTS>', "xml_parse"),
+            (b'<OTHER><PLAYLISTS/></OTHER>', "xml_structure"),
+            (b'<!DOCTYPE A><MASTER_PLAYLIST><PLAYLISTS/></MASTER_PLAYLIST>', "xml_directives"),
+            ('<MASTER_PLAYLIST><PLAYLISTS/></MASTER_PLAYLIST>'.encode("utf-16"), "xml_encoding"),
+            (b'<MASTER_PLAYLIST><PLAYLISTS><NODE/></PLAYLISTS></MASTER_PLAYLIST>', "xml_node_fields"),
+            (b'<MASTER_PLAYLIST><PLAYLISTS><NODE Id="F" ParentId="0" Attribute="0"/>'
+             b'</PLAYLISTS></MASTER_PLAYLIST>', "xml_sqlite_mismatch"),
+        ):
+            with self.subTest(code=code):
+                xml.write_bytes(raw)
+                before = fingerprint(self.source.parent)
+                report = diagnose(self.source, self.factory, rekordbox.is_running)
+                self.assertEqual(report["code"], code)
+                self.assertTrue(report["source_verified_unchanged"])
+                if code == "xml_sqlite_mismatch":
+                    self.assertEqual(report["counts"], {"xml_only": 1, "sqlite_only": 0,
+                                                       "parents": 0, "attributes": 0})
+                self.assertEqual(fingerprint(self.source.parent), before)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE djmdDevice RENAME COLUMN MasterDBID TO OtherID")
+        before = fingerprint(self.source.parent)
+        report = diagnose(self.source, self.factory, rekordbox.is_running)
+        self.assertEqual(report["code"], "sqlite_schema")
+        self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_diagnostic_checks_only_copies_and_refuses_sidecars(self):
+        from rekord_diagnostic import diagnose
+        self.cold_fixture(0)
+        checked = []
+        def copied_factory(path):
+            checked.append(Path(path))
+            self.assertNotEqual(Path(path).parent, self.source.parent)
+            return self.factory(path)
+        before = fingerprint(self.source.parent)
+        report = diagnose(self.source, copied_factory, rekordbox.is_running)
+        self.assertEqual(report["code"], "checks_passed")
+        self.assertEqual(len(checked), 1)
+        self.assertFalse(checked[0].exists())
+        self.assertEqual(fingerprint(self.source.parent), before)
+        sidecar = self.source.with_name("master.db-wal")
+        sidecar.write_bytes(b"synthetic-sidecar")
+        report = diagnose(self.source, copied_factory, rekordbox.is_running)
+        self.assertEqual(report["code"], "sqlite_sidecars")
+        self.assertEqual(len(checked), 1)
+        self.assertEqual(sidecar.read_bytes(), b"synthetic-sidecar")
+        self.assertNotIn(str(self.root), str(report))
+
+    def test_diagnostic_preserves_accepted_tombstones_and_special_rows(self):
+        from rekord_diagnostic import diagnose
+        self.cold_fixture(0)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO djmdPlaylist (ID, ParentID, Attribute, rb_local_deleted) "
+                "VALUES ('100000', 'root', 1, 0), ('25', 'root', 0, 1)")
+        before = fingerprint(self.source.parent)
+        result = diagnose(self.source, self.factory, rekordbox.is_running)
+        self.assertEqual(result["code"], "checks_passed")
+        self.assertEqual(fingerprint(self.source.parent), before)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE djmdPlaylist SET rb_local_deleted=0 WHERE ID='25'")
+        before = fingerprint(self.source.parent)
+        result = diagnose(self.source, self.factory, rekordbox.is_running)
+        self.assertEqual(result["code"], "xml_sqlite_mismatch")
+        self.assertEqual(result["counts"]["sqlite_only"], 1)
+        self.assertEqual(fingerprint(self.source.parent), before)
+
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
         items, kw = self.batch_fixture()

@@ -76,7 +76,8 @@ def runtime_identity(db):
             digest.update(json.dumps([name, str(file), sha(path)], ensure_ascii=True).encode("ascii"))
     for name in ("rekord_local_sync.py", "rekord_copy_checks.py",
                  "rekord_compatibility.py", "rbsync_entry.py", "rekord_batch_sync.py",
-                 "rekord_batch_import.py", "rekord_recovery.py", "rekord_qualification_seed.py"):
+                 "rekord_batch_import.py", "rekord_recovery.py", "rekord_qualification_seed.py",
+                 "rekord_diagnostic.py"):
         digest.update((name + sha(Path(__file__).with_name(name))).encode("ascii"))
     return {"version": version, "components": components, "engine_sha256": digest.hexdigest(),
             "installed_version": evidence["version"],

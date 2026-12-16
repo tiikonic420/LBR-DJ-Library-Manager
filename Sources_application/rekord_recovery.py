@@ -6,23 +6,20 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import stat
 import tempfile
 import time
-import xml.etree.ElementTree as ET
 
 from rekord_compatibility import FILES, fingerprint
 from rekord_copy_checks import capture, digest_rows
 from rekord_local_sync import sha
+from rekord_diagnostic import (PAIR, SIDECARS, check_pair_identity, database_evidence,
+                               junction, regular, require_clean, xml_nodes)
 
-PAIR = frozenset(("master.db", "masterPlaylists6.xml"))
 BATCH = "lbr-batch-journal.json"
 RESTORE = "lbr-restore-journal.json"
-SIDECARS = ("master.db-wal", "master.db-shm", "master.db-journal")
 EXTERNAL = "lbr-recovery-snapshot.json"
 ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{3}(?:-[0-9]+)?\Z")
 VERSIONS = ("version", "installed_version", "product_version", "file_version")
-MAX_XML = 32 * 1024 * 1024
 
 
 def backup_root():
@@ -55,17 +52,6 @@ def operation_lock():
             raise RuntimeError("Une autre opération RekordSync est en cours") from error
         with Lock():
             yield
-
-
-def junction(path):
-    return path.is_symlink() or os.path.isjunction(path)
-
-
-def regular(path):
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or junction(path):
-        raise RuntimeError("Fichier lié ou non standard : " + str(path))
-    return info
 
 
 def read_record(path):
@@ -185,53 +171,12 @@ def inventory(root, verify=True):
     return result
 
 
-def require_clean(directory):
-    if junction(directory):
-        raise RuntimeError("Dossier de bibliothèque lié")
-    for name in SIDECARS:
-        path = directory / name
-        if path.exists() or path.is_symlink():
-            raise RuntimeError("Restauration bloquée : journal SQLite présent (" + name + ")")
-    for name in PAIR:
-        regular(directory / name)
-    result = fingerprint(directory)
-    if set(result) != PAIR:
-        raise RuntimeError("Paire master.db / masterPlaylists6.xml incomplète")
-    return result
-
-
-def xml_nodes(path):
-    if regular(path).st_size > MAX_XML:
-        raise RuntimeError("XML des playlists trop volumineux")
-    raw = path.read_bytes()
-    if b"\x00" in raw or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
-        raise RuntimeError("Format XML des playlists non pris en charge")
-    root = ET.fromstring(raw)
-    nodes = root.find("PLAYLISTS")
-    if root.tag != "MASTER_PLAYLIST" or nodes is None or len(root.findall("PLAYLISTS")) != 1:
-        raise RuntimeError("Structure XML des playlists inconnue")
-    result = {}
-    for node in nodes:
-        if node.tag not in ("NODE", "PLAYLIST"):
-            raise RuntimeError("Élément XML de playlist non pris en charge")
-        identity = str(int(node.attrib["Id"], 16))
-        parent = int(node.attrib["ParentId"], 16)
-        if identity in result:
-            raise RuntimeError("Playlist dupliquée dans le XML")
-        result[identity] = ("root" if not parent else str(parent), int(node.attrib["Attribute"]))
-    return result
-
-
 def describe(db, factory):
+    xml = xml_nodes(db.with_name("masterPlaylists6.xml"))
     with factory(str(db)) as lib:
         report = capture(lib)
         with lib.db.engine.connect() as conn:
-            devices = conn.exec_driver_sql(
-                "SELECT ID, MasterDBID FROM djmdDevice WHERE COALESCE(rb_local_deleted, 0) = 0 "
-                "AND MasterDBID IS NOT NULL AND MasterDBID != '' ORDER BY ID").fetchall()
-            playlists = dict((str(i), (str(parent), int(kind))) for i, parent, kind in
-                             conn.exec_driver_sql("SELECT ID, ParentID, Attribute FROM djmdPlaylist "
-                                                  "WHERE COALESCE(rb_local_deleted, 0) = 0"))
+            devices, active, playlists = database_evidence(conn)
             refs = [row[0] for row in conn.exec_driver_sql(
                 "SELECT DISTINCT AnalysisDataPath FROM djmdContent "
                 "WHERE COALESCE(rb_local_deleted, 0) = 0 AND AnalysisDataPath IS NOT NULL "
@@ -244,12 +189,7 @@ def describe(db, factory):
                     "SELECT PlaylistID, ContentID, TrackNo FROM djmdSongPlaylist "
                     "WHERE COALESCE(rb_local_deleted, 0) = 0 ORDER BY PlaylistID, TrackNo, ID"):
                 songs.setdefault(str(pid), []).append((str(content), position))
-    if not devices:
-        raise RuntimeError("Impossible d’identifier la bibliothèque Rekordbox")
-    xml = xml_nodes(db.with_name("masterPlaylists6.xml"))
-    if (any(playlists.get(key) != value for key, value in xml.items())
-            or (set(playlists) - set(xml)) - {"100000", "200000"}):
-        raise RuntimeError("Incohérence entre SQLite et le XML des playlists")
+    check_pair_identity(devices, active, playlists, xml)
     return {"schema": report["schema"], "tables": report["protected"],
             "devices": [list(map(str, row)) for row in devices], "refs": refs,
             "playlists": {str(row[0]): {

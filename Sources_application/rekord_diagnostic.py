@@ -1,0 +1,200 @@
+"""Read-only, anonymized evidence for Rekordbox SQLite/XML compatibility."""
+import gc
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+import xml.etree.ElementTree as ET
+
+from rekord_copy_checks import capture, LibraryIntegrityError, LibrarySchemaError
+
+PAIR = frozenset(("master.db", "masterPlaylists6.xml"))
+SIDECARS = ("master.db-wal", "master.db-shm", "master.db-journal")
+MAX_XML = 32 * 1024 * 1024
+
+
+class DiagnosticFailure(RuntimeError):
+    def __init__(self, code, message, **counts):
+        super().__init__(message)
+        self.code = code
+        self.counts = counts
+
+
+def junction(path):
+    return path.is_symlink() or os.path.isjunction(path)
+
+
+def regular(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or junction(path):
+        raise DiagnosticFailure("linked_file", "Fichier lié ou non standard")
+    return info
+
+
+def require_clean(directory):
+    if junction(directory):
+        raise DiagnosticFailure("linked_directory", "Dossier de bibliothèque lié")
+    if any((directory / name).exists() or (directory / name).is_symlink() for name in SIDECARS):
+        raise DiagnosticFailure("sqlite_sidecars", "Restauration bloquée : journal SQLite présent")
+    fingerprints = {}
+    for name in sorted(PAIR):
+        path = directory / name
+        try:
+            regular(path)
+            with path.open("rb") as stream:
+                fingerprints[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+        except FileNotFoundError as exc:
+            raise DiagnosticFailure("pair_missing", "Paire SQLite/XML incomplète") from exc
+        except OSError as exc:
+            raise DiagnosticFailure("pair_access", "Paire SQLite/XML inaccessible") from exc
+    return fingerprints
+
+
+def xml_nodes(path):
+    if regular(path).st_size > MAX_XML:
+        raise DiagnosticFailure("xml_size", "XML des playlists trop volumineux")
+    raw = path.read_bytes()
+    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+        raise DiagnosticFailure("xml_directives", "Déclarations XML non prises en charge")
+    if b"\x00" in raw:
+        raise DiagnosticFailure("xml_encoding", "Encodage XML non pris en charge")
+    try:
+        root = ET.fromstring(raw)
+    except (LookupError, UnicodeError) as exc:
+        raise DiagnosticFailure("xml_encoding", "Encodage XML non pris en charge") from exc
+    except ET.ParseError as exc:
+        raise DiagnosticFailure("xml_parse", "XML des playlists illisible") from exc
+    nodes = root.find("PLAYLISTS")
+    if root.tag != "MASTER_PLAYLIST" or nodes is None or len(root.findall("PLAYLISTS")) != 1:
+        raise DiagnosticFailure("xml_structure", "Structure XML des playlists inconnue")
+    result = {}
+    for node in nodes:
+        if node.tag not in ("NODE", "PLAYLIST"):
+            raise DiagnosticFailure("xml_node_type", "Élément XML de playlist non pris en charge")
+        try:
+            identity = str(int(node.attrib["Id"], 16))
+            parent = int(node.attrib["ParentId"], 16)
+            kind = int(node.attrib["Attribute"])
+        except (KeyError, ValueError) as exc:
+            raise DiagnosticFailure("xml_node_fields", "Attributs XML de playlist invalides") from exc
+        if identity in result:
+            raise DiagnosticFailure("xml_duplicate", "Playlist dupliquée dans le XML")
+        result[identity] = ("root" if not parent else str(parent), kind)
+    return result
+
+
+def playlist_differences(playlists, xml):
+    return {
+        "xml_only": len(set(xml) - set(playlists)),
+        "sqlite_only": len(set(playlists) - set(xml) - {"100000", "200000"}),
+        "parents": sum(playlists[key][0] != xml[key][0] for key in playlists.keys() & xml.keys()),
+        "attributes": sum(playlists[key][1] != xml[key][1] for key in playlists.keys() & xml.keys()),
+    }
+
+
+def database_evidence(conn):
+    # Read the same active rows and device keys used by recovery.
+    for table, names in {
+        "djmdDevice": {"id", "masterdbid", "rb_local_deleted"},
+        "djmdPlaylist": {"id", "parentid", "attribute", "rb_local_deleted", "name", "seq"},
+        "djmdContent": {"analysisdatapath", "rb_local_deleted"},
+        "djmdSongPlaylist": {"playlistid", "contentid", "trackno", "rb_local_deleted"},
+    }.items():
+        fields = {row[1].casefold() for row in conn.exec_driver_sql(f'PRAGMA table_info("{table}")')}
+        if not names <= fields:
+            raise DiagnosticFailure("sqlite_schema", "Tables ou colonnes de récupération incomplètes")
+    devices = conn.exec_driver_sql(
+        "SELECT ID, MasterDBID FROM djmdDevice WHERE COALESCE(rb_local_deleted, 0) = 0 "
+        "AND MasterDBID IS NOT NULL AND MasterDBID != '' ORDER BY ID").fetchall()
+    active = conn.exec_driver_sql(
+        "SELECT COUNT(*) FROM djmdDevice WHERE COALESCE(rb_local_deleted, 0) = 0").scalar_one()
+    playlists = {str(i): (str(parent), int(kind)) for i, parent, kind in
+                 conn.exec_driver_sql("SELECT ID, ParentID, Attribute FROM djmdPlaylist "
+                                      "WHERE COALESCE(rb_local_deleted, 0) = 0")}
+    return devices, active, playlists
+
+
+def check_pair_identity(devices, active, playlists, xml):
+    if not devices:
+        raise DiagnosticFailure("library_identity_missing", "Identité inconnue : aucun MasterDBID actif exploitable",
+                                active_devices=active, devices_with_master_id=0)
+    counts = playlist_differences(playlists, xml)
+    if any(counts.values()):
+        raise DiagnosticFailure("xml_sqlite_mismatch", "Incohérence entre SQLite et le XML des playlists",
+                                **counts)
+    return {"active_devices": active, "devices_with_master_id": len(devices), **counts}
+
+
+def diagnose(db, factory, running):
+    """Report only fixed codes and numeric counts. The engine only opens a private copy."""
+    report = {"format": 1, "code": "not_checked", "counts": {}, "source_verified_unchanged": False}
+    phase = "source_access"
+    try:
+        if running():
+            raise DiagnosticFailure("rekordbox_open", "Fermer Rekordbox avant le diagnostic")
+        db = Path(db).absolute()
+        if db.name != "master.db" or any(junction(parent) for parent in db.parents):
+            raise DiagnosticFailure("source_path", "Chemin de bibliothèque non pris en charge")
+        before = require_clean(db.parent)
+        with tempfile.TemporaryDirectory(prefix="lbr-rekord-diagnostic-") as work:
+            copied = Path(work)
+            try:
+                phase = "copy_access"
+                for name in PAIR:
+                    shutil.copyfile(db.parent / name, copied / name)
+                if running() or require_clean(copied) != before or require_clean(db.parent) != before:
+                    raise DiagnosticFailure("copy_changed", "Source ou copie modifiée")
+                phase = "xml_access"
+                xml = xml_nodes(copied / "masterPlaylists6.xml")
+                phase = "sqlite_access"
+                library = factory(str(copied / db.name))
+                try:
+                    with library as lib:
+                        capture(lib)
+                        with lib.db.engine.connect() as conn:
+                            devices, active, playlists = database_evidence(conn)
+                finally:
+                    # The pinned engine closes its session but leaves a connection
+                    # pool alive. Release handles before verifying or deleting the copy.
+                    library.db.engine.dispose()
+                    gc.collect()
+                phase = "copy_sidecars"
+                try:
+                    if require_clean(copied) != before:
+                        raise DiagnosticFailure("copy_changed", "Empreintes de la copie modifiées")
+                except DiagnosticFailure as exc:
+                    if exc.code == "sqlite_sidecars":
+                        raise DiagnosticFailure("copy_sqlite_sidecars", "Journal SQLite présent sur la copie") from exc
+                    raise
+                report["counts"] = check_pair_identity(devices, active, playlists, xml)
+                report["code"] = "checks_passed"
+            finally:
+                try:
+                    unchanged = not running() and require_clean(db.parent) == before
+                except (DiagnosticFailure, OSError):
+                    unchanged = False
+                report["source_verified_unchanged"] = unchanged
+                if not unchanged:
+                    raise DiagnosticFailure("source_changed", "État source non vérifié")
+    except DiagnosticFailure as error:
+        report.update(code=error.code, counts=error.counts)
+    except LibraryIntegrityError:
+        report["code"] = "sqlite_integrity"
+    except LibrarySchemaError:
+        report["code"] = "sqlite_schema"
+    except Exception:
+        # Engine exceptions can contain SQL values and paths. Never serialize them.
+        report["code"] = phase
+    return report
+
+
+def export_report(path, report, db):
+    path = Path(path)
+    if path.suffix.lower() != ".json" or path.resolve().is_relative_to(Path(db).parent.resolve()):
+        raise ValueError("Choisir un nouveau fichier JSON hors du dossier Rekordbox.")
+    with path.open("x", encoding="utf-8") as file:
+        json.dump(report, file, ensure_ascii=True, indent=2)
+        file.write("\n")

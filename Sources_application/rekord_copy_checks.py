@@ -11,6 +11,14 @@ CATALOG = {"artist": "djmdArtist", "album": "djmdAlbum", "genre": "djmdGenre"}
 HISTORY = ("djmdHistory", "djmdSongHistory")
 
 
+class LibraryIntegrityError(RuntimeError):
+    pass
+
+
+class LibrarySchemaError(RuntimeError):
+    pass
+
+
 def _encode(value):
     if isinstance(value, bytes):
         return {"blob": value.hex()}
@@ -33,7 +41,7 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=(),
     with lib.db.engine.connect() as conn:
         result = conn.exec_driver_sql("PRAGMA integrity_check").fetchall()
         if [tuple(row) for row in result] != [("ok",)]:
-            raise RuntimeError("Échec du contrôle d’intégrité SQLite/SQLCipher")
+            raise LibraryIntegrityError("Échec du contrôle d’intégrité SQLite/SQLCipher")
         schema = digest_rows(conn.exec_driver_sql(
             "SELECT type,name,tbl_name,sql FROM sqlite_master "
             "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"))
@@ -41,7 +49,7 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=(),
             "SELECT name FROM sqlite_master WHERE type='table'")}
         required = (*PROTECTED, "djmdPlaylist", "djmdSongPlaylist")
         if not all(name.casefold() in available for name in required):
-            raise RuntimeError("Schéma incomplet : tables de protection introuvables")
+            raise LibrarySchemaError("Schéma incomplet : tables de protection introuvables")
         exclusions = {"djmdContent": set(added_content), "djmdPlaylist": set(added_playlists)}
         for name, ids in (added_catalog or {}).items():
             exclusions[CATALOG[name]] = set(ids)

@@ -1,4 +1,4 @@
-name: Alpha 3.2 release candidate security qualification
+name: Alpha 3.2 read-only diagnostic security qualification
 on:
   push:
     branches:
@@ -32,7 +32,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
       LBR_TEST_MODE: '1'
-      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.2 portable pilot' }}
+      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.2 read-only diagnostic' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -104,36 +104,27 @@ jobs:
           python -m venv .build-windows/venv313
           if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
           ./Build/build_windows.ps1 -AllowDownloads
-      - name: Prepare portable Alpha 3.2 pilot (no installer)
+      - name: Prepare the portable read-only diagnostic (no installer)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $payload=Join-Path $PWD '.build-windows/payload'
           $app=Join-Path $payload '_internal/app'
-          Set-Content -Encoding ascii "$app/ALPHA2.marker" 'REKORDSYNC PILOT ONLY'
-          Set-Content -Encoding ascii "$app/ALPHA3.marker" 'RECOVERY PILOT'
-          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 3.2'","STAGE = 50")
+          Remove-Item -Recurse -Force -LiteralPath $app
+          New-Item -ItemType Directory -Path $app | Out-Null
+          Copy-Item Sources_application/rekord_diagnostic.py,Sources_application/rekord_copy_checks.py $app
+          Copy-Item Sources_application/rekord_diagnostic_ui.pyw "$app/start.pyw"
           @'
-          PERFORMANCE 3.0 ALPHA 3.2 - TEST SUR PC SECONDAIRE UNIQUEMENT
+          PERFORMANCE 3.0 ALPHA 3.2 - DIAGNOSTIC REKORDBOX
           Non signe, sans installation. Fermer LBR habituel et Rekordbox.
           Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
-          Profil Alpha separe des reglages habituels. La base Rekordbox reste la vraie base.
-          Commencer par une sauvegarde Rekordbox native et une playlist de test non importante.
-          Utiliser Synchroniser : 1 a 10 playlists. Les morceaux manquants sont importes dans la Collection.
-          L'aperçu et la qualification utilisent des copies ; confirmer applique une vraie ecriture.
-          Une sauvegarde verifiee et un journal sont crees. Un echec peut laisser un lot partiel.
-          Un journal interrompu bloque les prochains lots. Inventaire SHA-256 dans Sauvegardes adaptatives.
-          Les playlists et dossiers manquants peuvent etre crees.
-          Restauration controlee depuis Sauvegardes adaptatives.
-          Aucun retablissement automatique. Utiliser uniquement une bibliotheque de test.
-          Les autres modules et les ecritures historiques sont desactives pour ce pilote.
-          USB, ANLZ et usage en prestation non valides. Ne pas utiliser sur le PC DJ principal.
+          Cliquer sur Verifier la bibliotheque puis Exporter le JSON.
+          Le rapport contient des codes de diagnostic et des compteurs.
+          Ce pilote effectue le diagnostic sur copie temporaire et ne lance aucun import ni restauration.
           '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
-          @{version='PERFORMANCE 3.0 Alpha 3.2';scope='RekordSync pilot';signed=$false;windows_manual='pending';usb='not validated';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
-          & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_batch_sync.py" --help
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged adaptive CLI failed' }
-          & "$payload/_internal/python/python.exe" -E -s -B "$app/rekord_recovery.py" --help
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged recovery CLI failed' }
+          @{version='PERFORMANCE 3.0 Alpha 3.2 diagnostic';scope='read-only RekordSync diagnostic';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          & "$payload/_internal/python/python.exe" -I -B "$app/start.pyw" --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged diagnostic UI failed' }
           Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
             $h=Get-FileHash $_.FullName -Algorithm SHA256
             "$($h.Hash)  $($_.FullName.Substring($payload.Length+1))"
@@ -189,7 +180,7 @@ jobs:
           if ($env:LBR_UPLOAD_ALPHA3_PILOT -eq 'true') {
             $pilot=Join-Path $PWD '.alpha3-pilot'
             New-Item -ItemType Directory -Path $pilot | Out-Null
-            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.2-Windows-x64.zip'
+            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-Windows-x64.zip'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
             $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha3-zip-verification'
@@ -229,7 +220,7 @@ jobs:
         if: success() && env.LBR_UPLOAD_ALPHA3_PILOT == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.0-Alpha-3.2-Windows-x64
+          name: LBR-PERFORMANCE-3.0-Alpha-3.2-Diagnostic-Windows-x64
           path: .alpha3-pilot/
           include-hidden-files: true
           if-no-files-found: error
