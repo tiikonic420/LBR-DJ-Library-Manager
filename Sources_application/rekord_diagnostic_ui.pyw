@@ -32,11 +32,37 @@ STATUS = {
 }
 
 
+PREVIEW_STATUS = {
+    "preview_ready": "Simulation terminée sur copie.",
+    "preview_noop": "La paire SQLite/XML est déjà cohérente.",
+    "preview_identity": "Identité ou version du moteur non vérifiée.",
+    "preview_dependencies": "Le XML contient des dépendances ou des divergences hors du périmètre.",
+    "preview_xml_format": "Ce format XML sort du périmètre de la simulation.",
+    "preview_source_changed": "La source ou le moteur a changé pendant la tentative.",
+    "preview_access": "Impossible d’accéder à un fichier de la simulation.",
+    "preview_unverified": "Le moteur n’a pas pu vérifier la simulation.",
+}
+BLOCKER_LABELS = {
+    "preview_active_tracks": "pistes actives",
+    "preview_user_playlists": "playlists utilisateur actives",
+    "preview_anlz_references": "références d’analyse ANLZ",
+}
+
+
+def preview_message(report):
+    if report["code"] == "preview_library_not_empty":
+        reasons = ", ".join(BLOCKER_LABELS[key] for key in report["blockers"])
+        message = f"Simulation refusée. Motifs détectés : {reasons}."
+    else:
+        message = PREVIEW_STATUS.get(report["code"], STATUS.get(report["code"], "Simulation refusée."))
+    return message + " Utilise « Exporter le JSON » pour transmettre ce résultat."
+
+
 def main():
     window = tk.Tk()
     window.title("LBR PERFORMANCE 3.0 • Aperçu de réconciliation")
-    window.geometry("640x450")
-    window.minsize(480, 340)
+    window.geometry("720x490")
+    window.minsize(610, 380)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="Smart Library Repair • Aperçu", font=("Segoe UI", 18)).pack(anchor="w")
@@ -47,10 +73,23 @@ def main():
     source = None
     pool = ThreadPoolExecutor(max_workers=1)
 
-    def start():
-        nonlocal source
+    def clear_report():
         report.clear()
         export.configure(state="disabled")
+        details.configure(state="normal")
+        details.delete("1.0", "end")
+        details.configure(state="disabled")
+
+    def show_report(result):
+        report.update(result)
+        details.configure(state="normal")
+        details.insert("1.0", json.dumps(report, indent=2))
+        details.configure(state="disabled")
+        export.configure(state="normal")
+
+    def start():
+        nonlocal source
+        clear_report()
         scan.configure(state="disabled")
         preview.configure(state="disabled")
         status.set("Vérification en cours…")
@@ -69,11 +108,7 @@ def main():
             if not future.done():
                 window.after(100, finish)
                 return
-            report.update(future.result())
-            details.configure(state="normal")
-            details.delete("1.0", "end")
-            details.insert("1.0", json.dumps(report, indent=2))
-            details.configure(state="disabled")
+            show_report(future.result())
             status.set(STATUS.get(report["code"], "Vérification bloquée. Consulte le code dans le rapport."))
             scan.configure(state="normal")
             export.configure(state="normal")
@@ -82,29 +117,31 @@ def main():
         finish()
 
     def start_preview():
+        nonlocal source
+        clear_report()
         try:
-            candidate = rekordbox.default_db_path()
+            source = rekordbox.default_db_path()
         except Exception:
-            candidate = None
-        if not candidate:
+            source = None
+        if not source:
             status.set("Bibliothèque Rekordbox introuvable.")
             return
         scan.configure(state="disabled")
         preview.configure(state="disabled")
         status.set("Simulation sur copie…")
-        future = pool.submit(rehearse, candidate, rekordbox.Library, rekordbox.is_running)
+        future = pool.submit(rehearse, source, rekordbox.Library, rekordbox.is_running)
 
         def finish():
             if not future.done():
                 window.after(100, finish)
                 return
-            code, tree = future.result()
+            result, tree = future.result()
+            show_report(result)
+            status.set(preview_message(result))
             scan.configure(state="normal")
             preview.configure(state="normal")
-            if code != "preview_ready":
-                status.set("Paire déjà cohérente." if code == "preview_noop" else f"Simulation refusée ({code}).")
+            if result["code"] != "preview_ready":
                 return
-            status.set(f"Simulation terminée sur copie • {len(tree)} nœud(s) ciblé(s)")
             dialog = tk.Toplevel(window)
             dialog.title("Plan simulé sur une copie")
             dialog.geometry("550x420")
@@ -138,7 +175,8 @@ def main():
 
     def save():
         path = filedialog.asksaveasfilename(parent=window, title="Exporter le rapport anonyme",
-                                           initialfile="LBR-Rekordbox-Diagnostic.json",
+                                           initialfile=("LBR-Rekordbox-Simulation.json" if report.get("kind") == "repair_preview"
+                                                        else "LBR-Rekordbox-Diagnostic.json"),
                                            defaultextension=".json", filetypes=[("Rapport JSON", "*.json")])
         if path:
             try:

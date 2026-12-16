@@ -1247,6 +1247,83 @@ with (
             with preview(lambda: False):
                 xml.write_bytes(xml.read_bytes() + b"\n")
 
+    def test_repair_simulation_reports_each_blocker_and_mixed_residual_metadata(self):
+        import json
+        from datetime import datetime
+        from rekord_diagnostic import export_report
+        from rekord_repair_preview import rehearse
+
+        _, _xml = self.repair_fixture(11)
+        media = self.root / "private-track-name.wav"
+        media.write_bytes(b"fixture")
+        offline = self.root / "private-missing.wav"
+        for mode, reasons in (
+            ("active", ["preview_active_tracks"]),
+            ("playlist", ["preview_user_playlists"]),
+            ("residual", ["preview_anlz_references"]),
+            ("mixed", ["preview_active_tracks", "preview_user_playlists", "preview_anlz_references"]),
+            ("clear", []),
+        ):
+            with self.subTest(mode=mode):
+                with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+                    conn.exec_driver_sql("DELETE FROM djmdContent")
+                    conn.exec_driver_sql("DELETE FROM djmdPlaylist")
+                    if mode in ("active", "mixed"):
+                        conn.exec_driver_sql(
+                            "INSERT INTO djmdContent (ID, FolderPath, rb_local_deleted, AnalysisDataPath) "
+                            "VALUES ('7123', ?, 0, ?), ('7124', ?, NULL, ''), ('7125', ?, 0, ''), ('7126', '', 0, '')",
+                            (str(media), "private-active.DAT" if mode == "mixed" else "", str(media), str(offline)))
+                    if mode in ("playlist", "mixed"):
+                        conn.exec_driver_sql("INSERT INTO djmdPlaylist (ID, ParentID, Attribute, rb_local_deleted) "
+                                             "VALUES ('7777', 'root', 0, 0), ('100000', 'root', 1, 0)")
+                    if mode in ("residual", "mixed"):
+                        conn.exec_driver_sql(
+                            "INSERT INTO djmdContent (ID, rb_local_deleted, AnalysisDataPath) "
+                            "VALUES ('8123', 1, 'private-deleted.DAT'), ('8124', 2, 'private-other.DAT')")
+                before = fingerprint(self.source.parent)
+                result, tree = rehearse(self.source, self.factory, rekordbox.is_running,
+                                        identity=lambda _: ("7.2.19", {}))
+                self.assertEqual(result["kind"], "repair_preview")
+                self.assertEqual(result["blockers"], reasons)
+                self.assertEqual(result["code"], "preview_library_not_empty" if reasons else "preview_ready")
+                self.assertTrue(result["source_verified_unchanged"])
+                self.assertEqual(datetime.fromisoformat(result["attempted_at_utc"]).utcoffset().total_seconds(), 0)
+                c = result["counts"]
+                has_tracks = mode in ("active", "mixed")
+                self.assertEqual((c["active_tracks"], c["active_local_distinct_accessible_tracks"],
+                                  c["active_offline_tracks"], c["active_tracks_availability_unknown"]),
+                                 (4, 1, 1, 1) if has_tracks else (0, 0, 0, 0))
+                has_playlists = int(mode in ("playlist", "mixed"))
+                self.assertEqual((c["active_user_playlists"], c["active_special_playlists"]),
+                                 (has_playlists, has_playlists))
+                has_residual = int(mode in ("residual", "mixed"))
+                self.assertEqual((c["deleted_tracks"], c["tracks_other_marker"],
+                                  c["deleted_anlz_references"], c["anlz_references_other_marker"]),
+                                 (has_residual,) * 4)
+                self.assertEqual(c["active_anlz_references"], int(mode == "mixed"))
+                self.assertEqual(c["xml_only"], 11)
+                self.assertEqual(len(tree), 0 if reasons else 11)
+                out = self.root / f"{mode}.json"
+                export_report(out, result, self.source)
+                self.assertEqual(json.loads(out.read_text()), result)
+                for private in (str(self.source), str(media), "private-", "7123", "7777"):
+                    self.assertNotIn(private, out.read_text())
+                self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_repair_simulation_report_does_not_inherit_older_counts(self):
+        from rekord_repair_preview import rehearse
+
+        self.repair_fixture(9)
+        first, first_tree = rehearse(self.source, self.factory, lambda: False,
+                                     identity=lambda _: ("7.2.19", {}))
+        self.assertEqual(first["code"], "preview_ready")
+        self.assertEqual(len(first_tree), 9)
+        second, second_tree = rehearse(self.source, self.factory, lambda: True,
+                                      identity=lambda _: self.fail("Opened Rekordbox was not blocked"))
+        self.assertEqual((second["code"], second["counts"], second_tree), ("rekordbox_open", {}, {}))
+        self.assertFalse(second["source_verified_unchanged"])
+        self.assertNotEqual(first["attempted_at_utc"], second["attempted_at_utc"])
+
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
         items, kw = self.batch_fixture()

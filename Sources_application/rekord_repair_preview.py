@@ -1,10 +1,13 @@
 """Rehearse alignment of an empty Rekordbox library, exclusively on a private copy."""
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import gc
 import importlib.metadata as metadata
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -73,17 +76,73 @@ def verify_source(db, before, runtime, running, identity):
         raise DiagnosticFailure("preview_source_changed", "Source, moteur ou version modifiés pendant la simulation")
 
 
-def inspect_copy(db, factory, nodes):
+def collection_counts(conn, playlists, *, probe_files):
+    from rbsync.paths import path_key
+
+    counts = dict.fromkeys((
+        "active_tracks", "deleted_tracks", "tracks_other_marker",
+        "active_anlz_references", "deleted_anlz_references", "anlz_references_other_marker",
+        "active_local_distinct_accessible_tracks", "active_offline_tracks",
+        "active_tracks_availability_unknown",
+    ), 0)
+    available = set()
+    drive_types = {}
+    if probe_files and os.name == "nt":
+        from ctypes import c_uint, c_wchar_p, windll
+        drive_type = windll.kernel32.GetDriveTypeW
+        drive_type.argtypes = [c_wchar_p]
+        drive_type.restype = c_uint
+    else:
+        drive_type = None
+    for marker, raw_path, has_anlz in conn.exec_driver_sql(
+        "SELECT rb_local_deleted, FolderPath, COALESCE(AnalysisDataPath, '') != '' FROM djmdContent"
+    ):
+        if marker is None or marker == 0:
+            counts["active_tracks"] += 1
+            counts["active_anlz_references"] += int(has_anlz)
+            if not probe_files:
+                continue
+            path = Path(raw_path) if isinstance(raw_path, str) else None
+            if path is None or not path.is_absolute() or path.drive.startswith("\\\\"):
+                counts["active_tracks_availability_unknown"] += 1
+                continue
+            if drive_type is not None:
+                if path.anchor not in drive_types:
+                    drive_types[path.anchor] = drive_type(path.anchor)
+                # Unknown roots and mapped network drives are not verified locally.
+                if drive_types[path.anchor] not in {2, 3, 5, 6}:
+                    counts["active_tracks_availability_unknown"] += 1
+                    continue
+            try:
+                if not stat.S_ISREG(path.stat().st_mode):
+                    counts["active_tracks_availability_unknown"] += 1
+                    continue
+                with path.open("rb"):
+                    available.add(path_key(str(path), case_sensitive=False))
+            except (FileNotFoundError, NotADirectoryError):
+                counts["active_offline_tracks"] += 1
+            except (OSError, ValueError):
+                counts["active_tracks_availability_unknown"] += 1
+        elif marker == 1:
+            counts["deleted_tracks"] += 1
+            counts["deleted_anlz_references"] += int(has_anlz)
+        else:
+            counts["tracks_other_marker"] += 1
+            counts["anlz_references_other_marker"] += int(has_anlz)
+    counts["active_local_distinct_accessible_tracks"] = len(available)
+    counts["active_user_playlists"] = len(playlists.keys() - SPECIAL)
+    counts["active_special_playlists"] = len(playlists.keys() & SPECIAL)
+    return counts
+
+
+def inspect_copy(db, factory, nodes, report=None):
     library = factory(str(db))
     try:
         with library as lib:
             protected = capture(lib)
             with lib.db.engine.connect() as conn:
                 devices, active, playlists = database_evidence(conn)
-                tracks = conn.exec_driver_sql(
-                    "SELECT COUNT(*) FROM djmdContent WHERE COALESCE(rb_local_deleted, 0) = 0").scalar_one()
-                anlz = conn.exec_driver_sql(
-                    "SELECT COUNT(*) FROM djmdContent WHERE COALESCE(AnalysisDataPath, '') != ''").scalar_one()
+                counts = collection_counts(conn, playlists, probe_files=report is not None)
                 diffs = playlist_differences(playlists, nodes)
                 extra = nodes.keys() - playlists.keys()
                 details = classify_xml_only(conn, playlists, nodes)
@@ -92,11 +151,21 @@ def inspect_copy(db, factory, nodes):
     finally:
         library.db.engine.dispose()
         gc.collect()
+    if report is not None:
+        report["counts"].update(counts, **diffs)
     if not devices:
         raise DiagnosticFailure("library_identity_missing", "Identité SQLite inconnue")
     if not any(diffs.values()):
         return protected, playlists, devices, active, set()
-    if tracks or playlists.keys() - SPECIAL or anlz:
+    blockers = [code for code, count in (
+        ("preview_active_tracks", counts["active_tracks"]),
+        ("preview_user_playlists", counts["active_user_playlists"]),
+        ("preview_anlz_references", sum(counts[k] for k in (
+            "active_anlz_references", "deleted_anlz_references", "anlz_references_other_marker"))),
+    ) if count]
+    if blockers:
+        if report is not None:
+            report["blockers"] = blockers
         raise DiagnosticFailure("preview_library_not_empty", "Bibliothèque active ou références ANLZ présentes")
     if (not extra or any(diffs[k] for k in ("sqlite_only", "parents", "attributes"))
             or extra & SPECIAL or details["xml_only_no_sqlite_row"] != len(extra)
@@ -111,7 +180,7 @@ def inspect_copy(db, factory, nodes):
 
 
 @contextmanager
-def preview_copy(db, factory, running, *, identity=preview_identity):
+def preview_copy(db, factory, running, *, identity=preview_identity, report=None):
     """Yield a temporary, verified pair and a local plan. Never yield the source path."""
     db = Path(db).absolute()
     if db.name != "master.db" or any(junction(parent) for parent in db.parents):
@@ -119,19 +188,20 @@ def preview_copy(db, factory, running, *, identity=preview_identity):
     if running():
         raise DiagnosticFailure("rekordbox_open", "Fermer Rekordbox avant la simulation")
     before = require_clean(db.parent)
-    runtime = identity(db)
+    runtime = None
     with tempfile.TemporaryDirectory(prefix="lbr-repair-preview-") as work:
         target = Path(work)
         copy = target / db.name
         path = target / XML_NAME
         try:
+            runtime = identity(db)
             for name in PAIR:
                 shutil.copyfile(db.parent / name, target / name)
             verify_source(db, before, runtime, running, identity)
             if require_clean(target) != before:
                 raise DiagnosticFailure("preview_copy_changed", "Copie initiale incomplète")
             root, nodes, raw = read_shape(path)
-            protected, playlists, devices, active, extra = inspect_copy(copy, factory, nodes)
+            protected, playlists, devices, active, extra = inspect_copy(copy, factory, nodes, report)
             if require_clean(target) != before:
                 raise DiagnosticFailure("preview_copy_changed", "Copie modifiée pendant l’inspection")
             check = root.find("PRODUCT")
@@ -160,17 +230,31 @@ def preview_copy(db, factory, running, *, identity=preview_identity):
             verify_source(db, before, runtime, running, identity)
             yield copy, {key: nodes[key][0] for key in nodes if key in extra}
         finally:
-            verify_source(db, before, runtime, running, identity)
+            unchanged = not running() and require_clean(db.parent) == before
+            if report is not None:
+                report["source_verified_unchanged"] = unchanged
+            if not unchanged:
+                raise DiagnosticFailure("preview_source_changed", "Source, moteur ou version modifiés pendant la simulation")
+            if runtime is not None:
+                verify_source(db, before, runtime, running, identity)
 
 
-def rehearse(db, factory, running):
-    """Local-only UI result. The ordinary anonymized export never includes this tree."""
+def rehearse(db, factory, running, *, identity=preview_identity):
+    """Return a shareable attempt report and a separate, local-only tree."""
+    report = {
+        "format": 1, "kind": "repair_preview", "attempted_at_utc": datetime.now(timezone.utc).isoformat(),
+        "code": "preview_unverified", "counts": {}, "blockers": [], "source_verified_unchanged": False,
+    }
+    tree = {}
     try:
-        with preview_copy(db, factory, running) as (_, tree):
-            return "preview_ready" if tree else "preview_noop", tree
+        with preview_copy(db, factory, running, identity=identity, report=report) as (_, plan):
+            pass
+        tree = plan
+        report["code"] = "preview_ready" if tree else "preview_noop"
     except DiagnosticFailure as exc:
-        return exc.code, {}
-    except (OSError, ValueError, UnicodeError):
-        return "preview_access", {}
+        report["code"] = exc.code
+    except (OSError, ValueError):
+        report["code"] = "preview_access"
     except Exception:
-        return "preview_unverified", {}
+        pass  # Engine messages can contain private paths or SQL values.
+    return report, tree
