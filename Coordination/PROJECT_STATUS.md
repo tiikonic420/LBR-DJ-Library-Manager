@@ -29,3 +29,6 @@ Les trois gardes ont bloqué sur une bibliothèque non vide (pistes, playlist ut
 
 ## Alpha 3.3 r3
 Élargissement aux bibliothèques non vides approuvé par le propriétaire. A3-003 r3 READY, correctif fonctionnel demandé avec préservation des pistes, analyses et playlists. Pas de promotion ni Alpha 4 avant qualification et validation réelle.
+
+## Simulation réelle réussie Alpha 3.3 Preview r3
+PREVIEW_REAL_PASSED : 11 nœuds ciblés, 11 pistes actives préservées sur copie, 10 références ANLZ actives, source inchangée, aucun blocage. A3-003 r3 reste BLOCKED pour application et retour arrière non qualifiés. Nouvelle décision humaine nécessaire pour une mission distincte de finalisation. Alpha 4 suspendue.
