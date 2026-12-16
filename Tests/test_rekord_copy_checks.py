@@ -1077,6 +1077,176 @@ with (
                     describe(self.source, self.factory)
                 self.assertEqual(fingerprint(self.source.parent), before)
 
+    def repair_fixture(self, count, *, deep=False):
+        from xml.etree import ElementTree as ET
+        entry = self.cold_fixture(0)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        tree = ET.parse(xml)
+        nodes = tree.getroot().find("PLAYLISTS")
+        for index in range(count):
+            parent = index if deep else 1 if index >= 3 else 0
+            ET.SubElement(nodes, "NODE", Id=f"{index+1:X}", ParentId=f"{parent:X}",
+                          Attribute="1" if parent == index or index == 0 else "0",
+                          Timestamp="0", Lib_Type="0", CheckType="0")
+        tree.write(xml, encoding="utf-8", xml_declaration=True)
+        return entry, xml
+
+    def test_repair_preview_rehearses_exact_11_and_import_on_separate_copies(self):
+        from rekord_repair_preview import preview_copy
+        from rekord_diagnostic import xml_nodes
+        from rekord_recovery import describe
+        from rekord_batch_sync import prepare_batch
+        from rekord_qualification_seed import write_wav
+        from xml.etree import ElementTree as ET
+
+        entry, xml = self.repair_fixture(11)
+        hashes = fingerprint(self.source.parent)
+        track = self.root / "Preview.wav"
+        write_wav(track)
+        original_audio = track.read_bytes()
+        m3u = self.root / "preview.m3u8"
+        m3u.write_text(f"#EXTM3U\n{track}\n", encoding="utf-8")
+        with preview_copy(self.source, self.factory, rekordbox.is_running,
+                          identity=lambda _: ("7.2.19", {})) as (copy, plan):
+            self.assertNotEqual(copy.parent, self.source.parent)
+            self.assertEqual(len(plan), 11)
+            self.assertEqual(sum(p != "root" for p in plan.values()), 8)
+            self.assertEqual(xml_nodes(copy.with_name(xml.name)), {})
+            before = ET.parse(xml).getroot()
+            after = ET.parse(copy.with_name(xml.name)).getroot()
+            self.assertEqual(before.attrib, after.attrib)
+            self.assertEqual(before.find("PRODUCT").attrib, after.find("PRODUCT").attrib)
+            described = describe(copy, self.factory)
+            self.assertEqual(described["tables"]["djmdContent"]["rows"], 0)
+            self.assertEqual(fingerprint(copy.parent)["master.db"], hashes["master.db"])
+            # Real pinned upstream selftest, extended protection checks and actual
+            # import rehearsal run on separate copies managed by prepare_batch.
+            result = prepare_batch(copy, [{"target": "Test / First", "m3u": str(m3u)}],
+                                   False, destination="auto", **self.cold_kwargs(entry))
+            self.assertEqual([x["path"] for x in result["imports"]["tracks"]], [str(track)])
+            self.assertEqual(len(result["imports"]["structure"]), 2)
+            self.assertNotIn("qualification-audio", str(result))
+        self.assertFalse(copy.exists())
+        self.assertEqual(fingerprint(self.source.parent), hashes)
+        self.assertEqual(track.read_bytes(), original_audio)
+
+    def test_repair_preview_noop_nine_and_deep_hierarchy(self):
+        from rekord_repair_preview import preview_copy
+        from xml.etree import ElementTree as ET
+
+        _, xml = self.repair_fixture(9)
+        def identity(_): return "7.2.19", {}
+        for expected in (9, 0, 130):
+            with self.subTest(expected=expected):
+                if expected != 9:
+                    tree = ET.parse(xml)
+                    container = tree.getroot().find("PLAYLISTS")
+                    container.clear()
+                    for i in range(expected):
+                        ET.SubElement(container, "NODE", Id=f"{i+1:X}", ParentId=f"{i:X}",
+                                      Attribute="1", Timestamp="0", Lib_Type="0", CheckType="0")
+                    tree.write(xml, encoding="utf-8", xml_declaration=True)
+                before = fingerprint(self.source.parent)
+                with preview_copy(self.source, self.factory, rekordbox.is_running,
+                                  identity=identity) as (copy, plan):
+                    self.assertEqual(len(plan), expected)
+                    if expected == 0:
+                        self.assertEqual(fingerprint(copy.parent), before)
+                self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_repair_preview_preserves_special_node_and_rejects_altered_runtime(self):
+        from rekord_repair_preview import preview_copy
+        from rekord_diagnostic import xml_nodes
+        from xml.etree import ElementTree as ET
+
+        _, xml = self.repair_fixture(9)
+        tree = ET.parse(xml)
+        nodes = tree.getroot().find("PLAYLISTS")
+        ET.SubElement(nodes, "NODE", Id="186A0", ParentId="0", Attribute="1",
+                      Timestamp="19", Lib_Type="0", CheckType="0")
+        tree.write(xml, encoding="utf-8", xml_declaration=True)
+        with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO djmdPlaylist (ID, ParentID, Attribute, rb_local_deleted) "
+                                 "VALUES ('100000', 'root', 1, 0)")
+        before = fingerprint(self.source.parent)
+        with preview_copy(self.source, self.factory, rekordbox.is_running,
+                          identity=lambda _: ("7.2.19", {})) as (copy, plan):
+            self.assertEqual(len(plan), 9)
+            self.assertEqual(xml_nodes(copy.with_name(xml.name)), {"100000": ("root", 1)})
+            actual = ET.parse(copy.with_name(xml.name)).getroot().find("PLAYLISTS")[0]
+            self.assertEqual(actual.attrib, nodes[-1].attrib)
+        calls = iter((("7.2.19", {}), ("7.2.20", {}), ("7.2.20", {})))
+        with self.assertRaisesRegex(RuntimeError, "Source, moteur ou version modifiés"):
+            with preview_copy(self.source, self.factory, rekordbox.is_running, identity=lambda _: next(calls)):
+                self.fail("Changed runtime was accepted")
+        self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_repair_preview_rejects_references_nonempty_and_unsafe_input(self):
+        from rekord_repair_preview import preview_copy
+        from xml.etree import ElementTree as ET
+        _, xml = self.repair_fixture(9)
+        original = xml.read_bytes()
+
+        def run():
+            with preview_copy(self.source, self.factory, rekordbox.is_running,
+                              identity=lambda _: ("7.2.19", {})):
+                self.fail("Unsafe preview was accepted")
+
+        for mode, pattern in (("tombstone", "dépendances"), ("song", "dépendances"),
+                              ("archived_child", "dépendances"), ("track", "Bibliothèque active"),
+                              ("anlz", "ANLZ"), ("cycle", "dépendances"),
+                              ("special", "dépendances"), ("metadata", "hors du périmètre"),
+                              ("unsafe", "Déclarations XML")):
+            with self.subTest(mode=mode):
+                xml.write_bytes(original)
+                with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
+                    conn.exec_driver_sql("DELETE FROM djmdSongPlaylist")
+                    conn.exec_driver_sql("DELETE FROM djmdPlaylist")
+                    conn.exec_driver_sql("DELETE FROM djmdContent")
+                    if mode == "tombstone":
+                        conn.exec_driver_sql("INSERT INTO djmdPlaylist (ID, rb_local_deleted) VALUES ('1', 1)")
+                    if mode == "song":
+                        conn.exec_driver_sql("INSERT INTO djmdSongPlaylist (ID, PlaylistID, rb_local_deleted) VALUES ('9', '1', 1)")
+                    if mode == "archived_child":
+                        conn.exec_driver_sql("INSERT INTO djmdPlaylist (ID, ParentID, rb_local_deleted) VALUES ('91', '1', 1)")
+                    if mode in ("track", "anlz"):
+                        conn.exec_driver_sql("INSERT INTO djmdContent (ID, rb_local_deleted, AnalysisDataPath) VALUES ('9', ?, ?)",
+                                             (int(mode == "anlz"), "test.DAT" if mode == "anlz" else ""))
+                if mode in ("cycle", "special", "metadata"):
+                    tree = ET.parse(xml)
+                    item = tree.getroot().find("PLAYLISTS")[0]
+                    item.set(*{"cycle": ("ParentId", "1"), "special": ("Id", "186A0"),
+                               "metadata": ("Unknown", "1")}[mode])
+                    tree.write(xml, encoding="utf-8", xml_declaration=True)
+                if mode == "unsafe":
+                    xml.write_bytes(b"<!DOCTYPE R>" + original.split(b"?>", 1)[1])
+                before = fingerprint(self.source.parent)
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    run()
+                self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_repair_preview_rejects_open_rekordbox_sidecar_and_source_change(self):
+        from rekord_repair_preview import preview_copy
+        _, xml = self.repair_fixture(9)
+        def identity(_): return "7.2.19", {}
+        def preview(running):
+            return preview_copy(self.source, self.factory, running, identity=identity)
+        original = fingerprint(self.source.parent)
+        with self.assertRaisesRegex(RuntimeError, "Fermer Rekordbox"):
+            with preview(lambda: True):
+                self.fail("Open Rekordbox was accepted")
+        wal = self.source.with_name("master.db-wal")
+        wal.write_bytes(b"fixture")
+        with self.assertRaisesRegex(RuntimeError, "journal SQLite"):
+            with preview(lambda: False):
+                self.fail("Sidecar was accepted")
+        self.assertEqual(wal.read_bytes(), b"fixture")
+        wal.unlink()
+        self.assertEqual(fingerprint(self.source.parent), original)
+        with self.assertRaisesRegex(RuntimeError, "Source, moteur ou version modifiés"):
+            with preview(lambda: False):
+                xml.write_bytes(xml.read_bytes() + b"\n")
+
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
         items, kw = self.batch_fixture()

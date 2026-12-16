@@ -155,6 +155,18 @@ def installed_version():
     return installed_version_evidence()["version"]
 
 
+def qualified_version_pair(library, evidence):
+    """Alpha pilot: only the observed divergent pair is eligible for copy qualification."""
+    actual = evidence.get("version")
+    if not library or normalized_version(library) != library or not actual:
+        return False
+    return actual == library or (
+        library == "7.2.19" and actual == "7.3.0"
+        and evidence.get("product_version") == "7.3.0.0379"
+        and evidence.get("file_version") == "7.3.0.0"
+    )
+
+
 def runtime_policy(db, running, version, tested, default_path, installed=None):
     """Conservative gate for normal writes; local probe reports grant no access."""
     db = Path(db).resolve(strict=True)
