@@ -14,3 +14,6 @@ A3-002 r1 : candidat livré, test utilisateur sur bibliothèque vide bloqué par
 
 ## Diagnostic Alpha 3.2 reçu
 A3-002 r2 : diagnostic livré et exécuté; divergence de neuf nœuds XML sans correspondance active SQLite. A3-002 r3 READY : analyse et correction bornée si démontrable. Pas de promotion.
+
+## Retour diagnostic r3
+A3-002 r3 BLOCKED : onze nœuds XML sans aucune ligne SQLite correspondante et sans référence de chanson ou enfant SQLite actif détecté. Rapport anonymisé reçu ; nouvelle décision humaine nécessaire avant toute mission supplémentaire. Alpha 4 suspendue.
