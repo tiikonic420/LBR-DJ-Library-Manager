@@ -11,3 +11,6 @@ Alpha 3.1 : validation des tests demandés déclarée par l'utilisateur, nouveau
 
 ## Retour Alpha 3.2
 A3-002 r1 : candidat livré, test utilisateur sur bibliothèque vide bloqué par contrôle identité/cohérence SQLite/XML. A3-002 r2 READY : diagnostic et correctif ciblés, aucune promotion.
+
+## Diagnostic Alpha 3.2 reçu
+A3-002 r2 : diagnostic livré et exécuté; divergence de neuf nœuds XML sans correspondance active SQLite. A3-002 r3 READY : analyse et correction bornée si démontrable. Pas de promotion.
