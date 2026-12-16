@@ -5,3 +5,6 @@ Mission active : A3-001, révision 1. Statut initial : READY. Work non connecté
 
 ## Mise à jour du 15 décembre 2026
 Alpha 3 r2 : tests utilisateur validés selon son retour, défaut d'affichage des boutons dans les dialogues. Mission A3-001 r3 READY : correctif UI Alpha 3.1, aucune autre évolution, attente de validation visuelle avant Alpha 4.
+
+## Mise à jour du 16 décembre 2026
+Alpha 3.1 : validation des tests demandés déclarée par l'utilisateur, nouveau scénario de bibliothèque vide bloqué. A3-001 terminé; A3-002 r1 READY pour Alpha 3.2 sur la même branche. Alpha 4 reste suspendue à la validation du correctif.
