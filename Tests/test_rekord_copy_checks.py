@@ -1326,7 +1326,7 @@ with (
         self.assertNotEqual(first["attempted_at_utc"], second["attempted_at_utc"])
 
     def active_repair_fixture(self, track_count):
-        from datetime import datetime
+        from datetime import datetime, timezone
         from rekord_qualification_seed import write_wav, audio_digest
         from rekord_batch_import import apply_imports
         from xml.etree import ElementTree as ET
@@ -1343,15 +1343,16 @@ with (
         analysis = []
         tree = ET.parse(xml)
         nodes = tree.getroot().find("PLAYLISTS")
-        for key, stamp in ((7777, "9"), (100000, "10")):
+        stamps = (1767225600009, 1767225600010)
+        for key, stamp in zip((7777, 100000), stamps):
             ET.SubElement(nodes, "NODE", Id=f"{key:X}", ParentId="0", Attribute="0",
-                          Timestamp=stamp, Lib_Type="0", CheckType="0")
+                          Timestamp=str(stamp), Lib_Type="0", CheckType="0")
         tree.write(xml, encoding="utf-8", xml_declaration=True)
         with self.factory(str(self.source)) as lib, lib.db.engine.begin() as conn:
             conn.exec_driver_sql(
                 "INSERT INTO djmdPlaylist (ID, Name, ParentID, Seq, Attribute, rb_local_deleted, updated_at) "
                 "VALUES ('7777', 'Keep', 'root', 1, 0, 0, ?), ('100000', 'Special', 'root', 2, 0, 0, ?)",
-                tuple(datetime.fromtimestamp(ms / 1000).isoformat(sep=" ") for ms in (9, 10)))
+                tuple(datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(sep=" ") for ms in stamps))
             for i, track in enumerate(reversed(matches), 1):
                 conn.exec_driver_sql(
                     "INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, rb_local_deleted) "
@@ -1409,8 +1410,14 @@ with (
                     self.assertEqual([x.attrib for x in new_nodes], [x.attrib for x in original_nodes])
                     with self.factory(str(copy)) as repaired:
                         self.assertEqual(capture(repaired), original_records)
+                    kw = self.cold_kwargs(entry)
+                    def qualify(candidate):
+                        report = self.cold_probe(entry, candidate)
+                        self.assertTrue(report["playlist_selftest_passed"], report["output"])
+                        return report
+                    kw["qualifier"] = qualify
                     result = prepare_batch(copy, [{"target": "New folder / Import", "m3u": str(m3u)}],
-                                           False, destination="auto", **self.cold_kwargs(entry))
+                                           False, destination="auto", **kw)
                     self.assertEqual([x["path"] for x in result["imports"]["tracks"]], [str(requested)])
                     self.assertNotIn("qualification-audio", str(result))
                 self.assertEqual(fingerprint(self.source.parent), before)
