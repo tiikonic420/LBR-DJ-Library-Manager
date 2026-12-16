@@ -26,3 +26,6 @@ Simulation réelle refusée (preview_library_not_empty). A3-003 r2 READY : isole
 
 ## Retour simulation Preview r2
 Les trois gardes ont bloqué sur une bibliothèque non vide (pistes, playlist utilisateur et références ANLZ actives). A3-003 r2 BLOCKED pour le chemin d'écriture. Décision propriétaire nécessaire pour étendre la simulation/réconciliation aux bibliothèques non vides. Alpha 4 suspendue.
+
+## Alpha 3.3 r3
+Élargissement aux bibliothèques non vides approuvé par le propriétaire. A3-003 r3 READY, correctif fonctionnel demandé avec préservation des pistes, analyses et playlists. Pas de promotion ni Alpha 4 avant qualification et validation réelle.
