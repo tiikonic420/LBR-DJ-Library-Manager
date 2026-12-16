@@ -102,3 +102,31 @@ def seed_selector(manifest):
         return [collection[key] for key in expected]
 
     return select
+
+
+def run_selftest(db, manifest):
+    """Run the pinned upstream checks using only the verified synthetic inputs."""
+    import rbsync
+    from rbsync import selftest
+    from rbsync_entry import install_windows_close_fix
+
+    db = Path(db).resolve(strict=True)
+    manifest = Path(manifest).resolve(strict=True)
+    if (rbsync.__version__ != "0.2.0"
+            or manifest != db.parent / "qualification-audio" / "tracks.json"):
+        return 1
+    install_windows_close_fix()
+    previous = selftest._pick_tracks
+    try:
+        selftest._pick_tracks = seed_selector(manifest)
+        return selftest.run(str(db))
+    finally:
+        selftest._pick_tracks = previous
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) != 4 or sys.argv[1] != "qualification-selftest":
+        raise SystemExit(1)
+    raise SystemExit(run_selftest(*sys.argv[2:]))

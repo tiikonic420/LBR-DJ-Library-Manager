@@ -173,7 +173,8 @@ def runtime_policy(db, running, version, tested, default_path, installed=None):
     return detected
 
 
-def probe(db, entry, running, version, timeout=600, qualification=None, *, factory=None):
+def probe(db, entry, running, version, timeout=600, qualification=None, *,
+          factory=None, seed_entry=None):
     """Use a private source copy, then let upstream selftest copy it again."""
     db = Path(db).resolve(strict=True)
     if db.name != "master.db" or running():
@@ -202,7 +203,7 @@ def probe(db, entry, running, version, timeout=600, qualification=None, *, facto
         mode = "existing_library"
         local_count = None
         options = {}
-        command = ["selftest", "--db", str(target_db)]
+        command = [str(entry), "selftest", "--db", str(target_db)]
         try:
             if factory is not None:
                 from rekord_copy_checks import capture
@@ -236,13 +237,14 @@ def probe(db, entry, running, version, timeout=600, qualification=None, *, facto
                         raise RuntimeError(f"{prefix} : {exc}") from exc
                     except Exception as exc:
                         raise RuntimeError(f"{prefix} : accès aux fichiers temporaires impossible") from exc
-                    command = ["qualification-selftest", str(target_db), str(manifest)]
+                    cold_entry = seed_entry or Path(__file__).with_name("rekord_qualification_seed.py")
+                    command = [str(cold_entry), "qualification-selftest", str(target_db), str(manifest)]
 
             tested_copy = fingerprint(target)
             verify_source()
             try:
                 result = subprocess.run(
-                    [sys.executable, str(entry), *command],
+                    [sys.executable, *command],
                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                     timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8",
                                           "RBSYNC_HOME": str(target / "rbsync-home")})

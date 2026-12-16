@@ -719,12 +719,16 @@ with (
             "import sys\n"
             f"sys.path.insert(0, {str(ROOT / 'Sources_application')!r})\n"
             "from rbsync.rekordbox import Library\n"
-            "from rbsync_entry import application_main\n"
+            "from rbsync_entry import install_windows_close_fix, main\n"
+            "from rekord_qualification_seed import run_selftest\n"
             "original_init = Library.__init__\n"
             "def fixture_init(self, path, unlock=True):\n"
             "    return original_init(self, path, unlock=False)\n"
             "Library.__init__ = fixture_init\n"
-            "raise SystemExit(application_main())\n", encoding="utf-8")
+            "if sys.argv[1] == 'qualification-selftest':\n"
+            "    raise SystemExit(run_selftest(*sys.argv[2:]))\n"
+            "install_windows_close_fix()\n"
+            "raise SystemExit(main())\n", encoding="utf-8")
         self.original = fingerprint(self.source.parent)
         self.enterContext(patch.dict(os.environ, {"RBSYNC_HOME": str(self.root / "cold-backups")}))
         return entry
@@ -736,7 +740,7 @@ with (
 
         return probe(db, entry, rekordbox.is_running, config.rekordbox_version,
                      qualification=partial(qualify_copy, library_factory=self.factory),
-                     factory=self.factory if seed else None)
+                     factory=self.factory if seed else None, seed_entry=entry)
 
     def test_real_upstream_shortage_and_cold_qualification_zero_through_eight(self):
         import sqlite3
