@@ -32,3 +32,6 @@ Rapport agrégé : xml_sqlite_mismatch, xml_only=11, sqlite_only=0, parents=0, a
 
 ## Décision propriétaire — Alpha 3.3
 Le propriétaire valide explicitement le développement Smart Library Repair. A3-003 r1 READY, nouvelle mission distincte de A3-002 r3 BLOCKED. L'autorisation ne porte pas sur une opération réelle ni un assouplissement des contrôles. État SMART_REPAIR_REQUESTED. Aucun code modifié par Lead. Alpha 4 toujours suspendue.
+
+## Retour réel Alpha 3.3 Preview — 16 décembre 2026
+Capture : simulation refusée (preview_library_not_empty). Diagnostic affiché 11 XML-only sans ligne SQLite, huit relations internes, zéro référence de chanson/descendant actif détecté, source inchangée lors du diagnostic. Code inspect_copy : refus si pistes actives OU playlists actives hors SPECIAL OU toute référence ANLZ non vide, même sur ligne supprimée ; impossible de trancher avec les compteurs exportés. Simulation non validée. A3-003 r2 demande compteurs anonymisés et résultat spécifique de simulation, sans affaiblissement des garde-fous ni modification réelle. État PREVIEW_BLOCKED. Le pilote r1 n'a pas de mécanisme d'application/rollback qualifié. Aucun code ni fichier utilisateur publié par Lead.

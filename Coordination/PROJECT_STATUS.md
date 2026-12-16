@@ -20,3 +20,6 @@ A3-002 r3 BLOCKED : onze nœuds XML sans aucune ligne SQLite correspondante et s
 
 ## Alpha 3.3 — Smart Library Repair
 Orientation validée par le propriétaire. Mission A3-003 r1 READY sur feature/alpha3-recovery-engine, tests synthétiques uniquement, qualification et validation réelle ultérieures obligatoires. A3-002 r3 conservée BLOCKED. Alpha 4 suspendue.
+
+## Retour Alpha 3.3 Preview
+Simulation réelle refusée (preview_library_not_empty). A3-003 r2 READY : isoler le prédicat bloquant, améliorer le rapport et conserver le périmètre sûr. Alpha 4 suspendue.
