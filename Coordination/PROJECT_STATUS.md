@@ -23,3 +23,6 @@ Orientation validée par le propriétaire. Mission A3-003 r1 READY sur feature/a
 
 ## Retour Alpha 3.3 Preview
 Simulation réelle refusée (preview_library_not_empty). A3-003 r2 READY : isoler le prédicat bloquant, améliorer le rapport et conserver le périmètre sûr. Alpha 4 suspendue.
+
+## Retour simulation Preview r2
+Les trois gardes ont bloqué sur une bibliothèque non vide (pistes, playlist utilisateur et références ANLZ actives). A3-003 r2 BLOCKED pour le chemin d'écriture. Décision propriétaire nécessaire pour étendre la simulation/réconciliation aux bibliothèques non vides. Alpha 4 suspendue.
