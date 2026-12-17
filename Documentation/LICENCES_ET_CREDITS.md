@@ -37,7 +37,7 @@ contrôles, sauvegardes, vérification, reprise). Elle s'appuie sur :
 |---|---|---|
 | Python (runtime privé) | 3.13 | PSF-2.0 (+ composants incorporés, dont Tcl/Tk) |
 | Mutagen | 1.48.1 | GPL-2.0-or-later (source fournie) |
-| Pillow | 12.3.0 | MIT-CMU |
+| Pillow | 13.0.0 | MIT-CMU (notice dans le runtime livré) |
 | NumPy | 2.2.6 | BSD-3-Clause + notices incorporées |
 | bidict | 0.24.1 | MPL-2.0 (sources Python livrées) |
 | construct | 2.10.70 | MIT |

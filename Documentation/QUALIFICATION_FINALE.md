@@ -87,14 +87,33 @@ détecté une boucle de mise en page de l'accueil à 980 px.
 
 ## 6. Contrôles du paquet
 
-Réalisés sur le paquet compilé localement et, séparément, sur l'artefact produit par GitHub :
-empreintes SHA-256 de chaque fichier (`SHA256_FICHIERS.txt`) et de l'archive, démarrage du
-portable extrait avec son runtime Python embarqué, absence de chemins privés et de fichiers
-de développement, analyse Microsoft Defender du ZIP et de son contenu extrait. Les résultats
-chiffrés figurent dans le rapport de livraison et la Release GitHub (une archive ne peut pas
-contenir sa propre empreinte).
+Paquet compilé localement : empreintes SHA-256 de chaque fichier (`SHA256_FICHIERS.txt`) et
+de l'archive, démarrage du portable extrait avec son runtime Python embarqué (profil
+temporaire), absence de chemins privés et de fichiers de développement de l'application,
+audit des dépendances, analyse Microsoft Defender du ZIP et de son contenu extrait.
 
-## 7. Limites
+Artefact GitHub : construit et contrôlé par la CI elle-même (27 suites, tests audio, mesure
+20 000 pistes, audit des dépendances). Il n'a pas été téléchargé ni analysé localement ; son
+empreinte diffère de celle du paquet local (compilation distincte). Le paquet de référence de
+la Release est le paquet local, dont l'empreinte est publiée avec la Release (une archive ne
+peut pas contenir sa propre empreinte).
+
+## 7. Performances mesurées (données fictives)
+
+Mesure `Tests/benchmark_rc1.py --all --runs 1` sur le code final, Windows 11, 16 cœurs,
+62 Go. Bibliothèques générées, aucune donnée réelle.
+
+| Pistes | Indexation initiale | Réindexation sans changement | Recherche (médiane) | Démarrage | Changement de page | Tableau chargé / trié | Mémoire au repos / tableau chargé | RekordSync : analyse sans changement / application d'un delta |
+|---|---|---|---|---|---|---|---|---|
+| 20 000 | 18,6 s | 4,8 s | 11 ms | 1,5 s | 36 ms | 0,18 s / 0,16 s | 89 / 128 Mo | 0,44 s / 1,8 s (160 playlists) |
+| 50 000 | 45,0 s | 11,5 s | 20 ms | 1,5 s | 34 ms | 0,37 s / 0,41 s | 116 / 208 Mo | 0,97 s / 4,6 s (400 playlists) |
+| 100 000 | 88,6 s | 23,0 s | 23 ms | 1,4 s | 34 ms | 0,68 s / 0,81 s | 163 / 342 Mo | 1,96 s / 9,6 s (800 playlists) |
+
+Une seule mesure par taille : des écarts de quelques dizaines de pour cent sont normaux
+d'une machine ou d'un essai à l'autre. Une bibliothèque réelle (disque, antivirus, fichiers
+réseau) peut être plus lente.
+
+## 8. Limites
 
 - Qualification automatique sur données fictives ; la validation réelle est celle du
   Product Owner sur son environnement de test (RC2). Ce n'est pas une garantie universelle.
