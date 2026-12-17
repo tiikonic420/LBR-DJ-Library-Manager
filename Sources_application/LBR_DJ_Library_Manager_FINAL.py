@@ -19,6 +19,10 @@ PROFILE=('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if A
 core.CONFIG=Path(os.getenv('APPDATA',str(Path.home())))/PROFILE/'interface.json'
 CONFIG=core.CONFIG
 ENGINES['TagStudio']=('tag_studio','Tag Studio','Tags, pochettes et renommage','1.6 intégré','Green')
+# PERFORMANCE 3.0: RekordSync 6 engine (one session, verified backup, journal). The
+# historical 5.0.6 controller stays in modules/ for reference but is no longer routed.
+if not ALPHA_PILOT:
+    ENGINES['RekordSync']=('rekordsync_v6','RekordSync','Bibliothèque & playlists Rekordbox','6.0','Blue')
 PALETTES['sombre'].update(bg='#090f19',side='#0b121e',card='#101927',input='#141f30',border='#253248',hover='#1b2940',blue='#245fff',purple='#8733f4',orange='#f15a18',green='#00a876',warn='#d99b30',warnbg='#2a2115')
 
 class LBRManager(core.LBRManager):
@@ -64,7 +68,7 @@ class LBRManager(core.LBRManager):
             b=ttk.Button(self.side,text='  '+title,image=self.skin.icon(icon,'#a8bcda',20,False),compound='left',style='Nav.TButton',command=lambda k=key:self.show_page(k));b.pack(fill='x',pady=4);self.nav[key]=b
         foot=ttk.Frame(self.side,style='Sidebar.TFrame');foot.pack(side='bottom',fill='x',pady=4)
         ttk.Label(foot,text='VERSIONS INTÉGRÉES',style='SideMuted.TLabel').pack(anchor='w',pady=(0,9))
-        for t in ['●  RekordSync 5.0.6','●  MusicGenre FINAL V2','●  Serato Sync 1.4 FINAL','●  Tag Studio 1.6']:ttk.Label(foot,text=t,style='SideMuted.TLabel').pack(anchor='w',pady=3)
+        for t in ['●  RekordSync '+ENGINES['RekordSync'][3],'●  MusicGenre FINAL V2','●  Serato Sync 1.4 FINAL','●  Tag Studio 1.6']:ttk.Label(foot,text=t,style='SideMuted.TLabel').pack(anchor='w',pady=3)
         self.main=ttk.Frame(self,style='App.TFrame');self.main.pack(side='left',fill='both',expand=True)
         self.header=ttk.Frame(self.main,style='App.TFrame',padding=(20,17));self.header.pack(fill='x')
         self.header.columnconfigure(1,weight=1)
@@ -379,6 +383,10 @@ class LBRManager(core.LBRManager):
     def prepare_module(self,key,module):
         from task_hub import managed,ThreadFacade,DialogFacade
         if getattr(module,'_coordinated',False):return
+        if getattr(module,'ENGINE6',False):
+            # Self-coordinated: worker processes, its own dialogs, backup and journal.
+            module._coordinated=True
+            return
         if ALPHA_PILOT and key=='RekordSync':
             module.CFG_DIR=Path(os.getenv('APPDATA',str(Path.home())))/PROFILE/'rekordsync'
             module.CFG=module.CFG_DIR/'v2.json'

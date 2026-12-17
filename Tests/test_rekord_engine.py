@@ -432,6 +432,56 @@ class CollectionRemoval(EngineTestCase):
         self.assertTrue((self.music / "t2.mp3").exists())  # music files are never deleted
 
 
+class SmartLibraryRepair(EngineTestCase):
+    def add_xml_node(self, pid, parent=0, attribute=0):
+        xml = self.db.parent / "masterPlaylists6.xml"
+        text = xml.read_text(encoding="utf-8").replace(
+            "</PLAYLISTS>", f'    <NODE Id="{pid:X}" ParentId="{parent:X}" Attribute="{attribute}" Timestamp="0" Lib_Type="0" CheckType="0"/>\n  </PLAYLISTS>')
+        xml.write_text(text, encoding="utf-8")
+
+    def test_repair_removes_orphans_and_restores_missing_nodes_without_touching_master_db(self):
+        for pid in (0x2A0001, 0x2A0002):  # the 11-orphan case of Alpha 3.2, in miniature
+            self.add_xml_node(pid)
+        xml = self.db.parent / "masterPlaylists6.xml"
+        xml.write_text("\n".join(l for l in xml.read_text(encoding="utf-8").splitlines() if 'Id="C"' not in l),
+                       encoding="utf-8")  # live "Warm Up" (12) missing from the XML
+        db_before = E.sha256_file(self.db)
+        preview = E.run("repair_preview", {"db": str(self.db)})
+        self.assertTrue(preview["needed"])
+        self.assertEqual(sorted(i["id"] for i in preview["plan"]["remove"]), [str(0x2A0001), str(0x2A0002)])
+        self.assertEqual([i["id"] for i in preview["plan"]["add"]], ["12"])
+        with self.assertRaises(E.EngineError):
+            E.run("repair_apply", {"preview_id": preview["id"], "confirm": False})
+        result = E.run("repair_apply", {"preview_id": preview["id"], "confirm": True})
+        self.assertTrue(result["repaired"])
+        self.assertEqual(E.sha256_file(self.db), db_before)
+        cons = E.run("diagnose", {"db": str(self.db)})["consistency"]
+        self.assertEqual((cons["xml_only"], cons["db_only"]), ([], []))
+        manifest = E.read_json(Path(result["backup"]) / "manifest.json")
+        self.assertFalse(manifest["consistent"])  # divergent state is labelled as such
+        self.assertFalse(E.run("repair_preview", {"db": str(self.db)})["needed"])
+
+    def test_orphan_with_live_child_is_not_removed(self):
+        self.add_xml_node(0x2B0001, 0, 1)
+        xml = self.db.parent / "masterPlaylists6.xml"
+        # live folder "Gigs" (10 = 0xA) now claims the orphan as parent in the XML
+        xml.write_text(xml.read_text(encoding="utf-8").replace('Id="A" ParentId="0"', 'Id="A" ParentId="2B0001"'),
+                       encoding="utf-8")
+        preview = E.run("repair_preview", {"db": str(self.db)})
+        self.assertEqual(preview["plan"]["remove"], [])
+        self.assertEqual(preview["plan"]["unsafe"][0]["id"], str(0x2B0001))
+
+    def test_repair_refused_if_library_changed(self):
+        self.add_xml_node(0x2C0001)
+        preview = E.run("repair_preview", {"db": str(self.db)})
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE djmdContent SET Title='x' WHERE ID='1'")
+        con.commit(); con.close()
+        with self.assertRaises(E.EngineError) as ctx:
+            E.run("repair_apply", {"preview_id": preview["id"], "confirm": True})
+        self.assertEqual(ctx.exception.code, "library_changed")
+
+
 class Worker(EngineTestCase):
     def test_worker_protocol(self):
         src = self.make_source({"AFRO": ["a1.mp3"]})

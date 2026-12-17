@@ -1758,7 +1758,140 @@ def op_qualify(request: dict, reporter: Reporter = SILENT) -> dict:
             "xml_nodes": len(xml_ids or {})}
 
 
+# --------------------------------------------------------------------------- Smart Library Repair
+
+def _repair_plan(db_path: Path) -> dict:
+    """Targeted SQLite/XML reconciliation. master.db is never modified by a repair:
+    * XML nodes with no SQLite row at all are removed, unless a live playlist depends on them;
+    * live SQLite playlists missing from the XML get their node back (parents first).
+    Soft-deleted rows and parent mismatches are reported, never changed."""
+    from pyrekordbox.db6 import tables as T
+    db = open_db(db_path)
+    try:
+        state = load_state(db)
+        stamps = {str(i): u for i, u in db.query(T.DjmdPlaylist.ID, T.DjmdPlaylist.updated_at).all()}
+    finally:
+        close_db(db)
+    xml_ids = xml_playlist_ids(db_path.parent)
+    if xml_ids is None:
+        raise EngineError("xml_missing", "masterPlaylists6.xml est absent : ouvre puis ferme Rekordbox "
+                          "pour qu'il le recrée. Aucune réparation automatique dans ce cas.")
+    cons = consistency(state, xml_ids)
+    children: Dict[str, List[str]] = {}
+    for pid, parent in xml_ids.items():
+        children.setdefault(parent, []).append(pid)
+    removable, unsafe, addable = [], [], []
+    for pid in cons["xml_only"]:
+        stack, blocked = [pid], False
+        while stack:
+            for child in children.get(stack.pop(), []):
+                if child in state.playlists:
+                    blocked = True
+                stack.append(child)
+        (unsafe if blocked else removable).append({"id": pid, "reason": "playlist active dépendante" if blocked else ""})
+    pending = set(cons["db_only"])
+    ordered: List[str] = []
+    while pending:
+        progress = False
+        for pid in sorted(pending):
+            parent = state.playlists[pid].parent
+            if parent == "root" or (parent in xml_ids and parent not in cons["xml_only"]) or parent in ordered:
+                ordered.append(pid)
+                pending.discard(pid)
+                progress = True
+        if not progress:
+            unsafe.extend({"id": pid, "reason": "dossier parent inconnu"} for pid in sorted(pending))
+            break
+    for pid in ordered:
+        node = state.playlists[pid]
+        addable.append({"id": pid, "path": state.path_of(pid), "parent": node.parent,
+                        "attribute": node.attribute,
+                        "updated_at": (stamps.get(pid) or _dt.datetime.now()).isoformat()})
+    return {"remove": removable, "add": addable, "unsafe": unsafe,
+            "soft_deleted": cons["xml_only_soft_deleted"], "parent_mismatch": cons["parent_mismatch"]}
+
+
+def op_repair_preview(request: dict, reporter: Reporter = SILENT) -> dict:
+    db_path = _db_path(request)
+    reporter.phase("read", "Analyse des divergences SQLite / XML…")
+    before = fingerprint(db_path.parent)
+    plan = _repair_plan(db_path)
+    preview_id = uuid.uuid4().hex
+    data = {"format": PREVIEW_FORMAT, "id": preview_id, "engine": ENGINE_VERSION, "kind": "repair",
+            "db": str(db_path), "fingerprint": before, "plan": plan, "expires": time.time() + PREVIEW_TTL,
+            "needed": bool(plan["remove"] or plan["add"])}
+    atomic_write_json(home() / "previews" / f"{preview_id}.json", data)
+    return data
+
+
+def op_repair_apply(request: dict, reporter: Reporter = SILENT) -> dict:
+    if not request.get("confirm"):
+        raise EngineError("confirmation_required", "La réparation exige une confirmation explicite.")
+    preview_id = str(request.get("preview_id", ""))
+    preview = read_json(home() / "previews" / f"{preview_id}.json") if preview_id.isalnum() else None
+    if not preview or preview.get("kind") != "repair" or preview.get("engine") != ENGINE_VERSION:
+        raise EngineError("preview_missing", "Aperçu de réparation introuvable : relance le diagnostic.")
+    if time.time() > float(preview.get("expires", 0)):
+        raise EngineError("preview_expired", "Aperçu de réparation expiré : relance le diagnostic.")
+    db_path = Path(preview["db"])
+    if is_running():
+        raise EngineError("rekordbox_running", "Ferme complètement Rekordbox avant la réparation.")
+    status = journal_status(db_path)
+    if status["state"] != "clear":
+        raise EngineError("journal_pending", status["message"])
+    reporter.phase("recheck", "Vérification que rien n'a changé depuis l'aperçu…")
+    if _repair_plan(db_path) != preview["plan"]:
+        raise EngineError("plan_changed", "Les divergences ont changé depuis l'aperçu : relance le diagnostic.")
+    plan = preview["plan"]
+    if not (plan["remove"] or plan["add"]):
+        return {"repaired": False, "message": "Aucune réparation nécessaire."}
+    reporter.phase("backup", "Sauvegarde vérifiée de l'état divergent…")
+    backup = create_backup(db_path.parent, "Avant Smart Library Repair (état divergent)", "pre-repair",
+                           expected=preview["fingerprint"], consistent=False, reporter=reporter)
+    write_journal({"operation": "repair", "state": "writing", "db_dir": str(db_path.parent), "db": str(db_path),
+                   "backup": str(backup), "fingerprint_before": preview["fingerprint"]})
+    reporter.phase("repair", "Réconciliation de masterPlaylists6.xml…")
+    from pyrekordbox.db6.aux_files import MasterPlaylistXml
+    xml_path = db_path.parent / "masterPlaylists6.xml"
+    temp_dir = Path(tempfile.mkdtemp(prefix=".lbr-repair-", dir=str(db_path.parent)))
+    try:
+        shutil.copy2(xml_path, temp_dir / "masterPlaylists6.xml")
+        xml = MasterPlaylistXml(db_dir=temp_dir)
+        for item in plan["remove"]:
+            xml.remove(item["id"])
+        for item in plan["add"]:
+            xml.add(item["id"], item["parent"], item["attribute"],
+                    _dt.datetime.fromisoformat(item["updated_at"]), lib_type=0, check_type=0)
+        xml.save()
+        check = xml_playlist_ids(temp_dir)
+        if any(i["id"] in check for i in plan["remove"]) or any(i["id"] not in check for i in plan["add"]):
+            raise EngineError("repair_failed", "Le fichier XML réparé ne correspond pas au plan.")
+        if is_running():
+            raise EngineError("rekordbox_running", "Rekordbox a été ouvert : réparation annulée, rien n'a été écrit.")
+        if fingerprint(db_path.parent) != preview["fingerprint"]:
+            raise EngineError("library_changed", "La bibliothèque a changé : réparation annulée, rien n'a été écrit.")
+        os.replace(temp_dir / "masterPlaylists6.xml", xml_path)
+    except BaseException:
+        if fingerprint(db_path.parent) == preview["fingerprint"]:
+            clear_journal("aborted_unchanged")
+        raise
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+    reporter.phase("verify", "Vérification après réparation…")
+    after = _repair_plan(db_path)
+    db_unchanged = all(fingerprint(db_path.parent).get(n) == preview["fingerprint"].get(n)
+                       for n in ("master.db", "master.db-wal", "master.db-shm"))
+    if after["remove"] or after["add"] or not db_unchanged:
+        write_journal({"operation": "repair", "state": "verify_failed", "db_dir": str(db_path.parent),
+                       "db": str(db_path), "backup": str(backup), "fingerprint_before": preview["fingerprint"]})
+        raise EngineError("verify_failed", "Vérification de la réparation échouée. Sauvegarde : " + str(backup))
+    clear_journal("verified")
+    append_history({"type": "repair", "backup": str(backup), "removed": len(plan["remove"]), "added": len(plan["add"])})
+    return {"repaired": True, "removed": len(plan["remove"]), "added": len(plan["add"]), "backup": str(backup)}
+
+
 OPERATIONS: Dict[str, Callable[[dict, Reporter], dict]] = {
+    "repair_preview": op_repair_preview, "repair_apply": op_repair_apply,
     "status": op_status, "tree": op_tree, "diagnose": op_diagnose, "analyse": op_analyse,
     "apply": op_apply, "backups": op_backups, "restore": op_restore, "backup": op_backup,
     "resolve_journal": op_resolve_journal, "qualify": op_qualify,
