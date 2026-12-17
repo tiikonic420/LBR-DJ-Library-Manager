@@ -29,7 +29,7 @@ leurs contrôles existants ont seulement été complétés (parcours de suppress
 | presentation_cache, page_focus, optional_workspace_drop | interface : cache de présentation, focus clavier par page, espace optionnel |
 | historical_gui, historical_gui_p2, historical_shutdown | interface historique et **fermeture propre des processus** |
 | rekordsync_gui | page LBR RekordSync dans l'application (moteur lancé en processus séparé, résultats affichés) |
-| workspace_scale_100 / 150 / 200 | espaces Bibliothèque, Sauvegardes, Historique ; **parcours complet de suppression des sauvegardes** (sélection multiple, confirmation, dernière sauvegarde, résultat, actualisation, originaux intacts, historique) |
+| workspace_scale_100 / 150 / 200 | espaces Bibliothèque, Sauvegardes, Historique ; action non refusée par une tâche de fond courte, tâche longue toujours signalée ; **parcours complet de suppression des sauvegardes** (sélection multiple, confirmation, dernière sauvegarde, résultat, actualisation, originaux intacts, historique) |
 | ui_integration_100 / 125 / 150 / 200 | toutes les pages et fenêtres aux échelles Windows, deux thèmes, boutons visibles et atteignables |
 
 ## 2. Contrôles complémentaires
@@ -46,7 +46,23 @@ leurs contrôles existants ont seulement été complétés (parcours de suppress
 | Analyse antivirus | Microsoft Defender (analyse à la demande, protections intactes) du ZIP et de son contenu extrait : résultat dans le rapport de livraison et dans cette page sur GitHub |
 | Benchmarks | 20k / 50k / 100k pistes fictives : PERFORMANCE_RC1.md |
 
-## 3. Ce qui reste à valider par le Product Owner
+## 3. Incidents de qualification
+
+Trois builds ont été nécessaires après le premier build réussi (corrections de libellés) :
+
+1. 2e build : `workspace_scale_100/150/200` en échec (recherche paginée, tâche enregistrée).
+   Non reproductible isolément ; durcissement de l'attente du test, sans retrait de contrôle.
+2. 3e build : `workspace_scale_200` en échec. Un diagnostic ajouté au test (affiché
+   seulement en cas d'échec) a montré la vraie cause, reproduite 4 fois sur 4 dans
+   l'ordre et l'environnement du build : la vérification périodique du XML par le module
+   Serato occupait brièvement le coordinateur et l'action du test était refusée. Défaut
+   réel de l'application, corrigé (AUDIT_FINAL_RC1.md, A8) et couvert par deux nouveaux
+   contrôles ; 12 rejeux sur 12 réussis ensuite.
+3. Build final : voir le rapport de livraison (27 suites réussies, sinon pas de paquet).
+
+Aucun test n'a été supprimé ni affaibli pour obtenir ces résultats.
+
+## 4. Ce qui reste à valider par le Product Owner
 
 - Suppression des sauvegardes, état des modules et nouveau nom dans ton environnement de
   test (VALIDATION_RC1.md).

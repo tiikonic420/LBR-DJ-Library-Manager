@@ -109,8 +109,14 @@ class Workspace:
             except Exception:
                 self.status_listeners.remove(listener)
 
-    def submit(self, title, work, callback=None):
+    def submit(self, title, work, callback=None, _tries=0):
         if self.app.hub.busy:
+            # RC1: short periodic background jobs (e.g. the Serato XML watcher, ~20 ms every
+            # 2.5 s) must not make a user action fail. Retry for up to 0.5 s; a real task in
+            # progress is still reported, as before.
+            if _tries < 10:
+                self.app.after(50, lambda: self.submit(title, work, callback, _tries + 1))
+                return
             from tkinter import messagebox
             messagebox.showinfo('Tâche en cours', 'Attends la fin de la tâche actuelle.', parent=self.app)
             return

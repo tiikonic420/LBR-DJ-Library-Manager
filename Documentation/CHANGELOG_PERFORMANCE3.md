@@ -48,6 +48,8 @@ uniquement.
   1,3 à 1,8 s de blocage auparavant), sélection conservée.
 - Rapport de diagnostic : identité actuelle ajoutée (le fichier figé `diagnostics.py`
   annonçait « 4.0 RC2 », libellé conservé sous `application_historique`).
+- Une action n'est plus refusée (« Tâche en cours ») quand elle tombe pendant la courte
+  vérification périodique du XML par le module Serato : elle attend jusqu'à 0,5 s.
 - Imports inutilisés retirés de `dashboard.py` et `rekord_delete.py`.
 - Détails : AUDIT_FINAL_RC1.md.
 

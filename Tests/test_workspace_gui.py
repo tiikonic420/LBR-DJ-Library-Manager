@@ -37,6 +37,15 @@ app.report_task_error = lambda *args: errors.append(str(args))
 w = app.workspace
 
 def check(name, value):
+    if not value:
+        # Diagnostic only (never changes the verdict): state needed to explain a failure.
+        try:
+            print('DIAGNOSTIC', json.dumps({'check': name, 'busy': app.hub.busy, 'owner': getattr(app.hub, 'owner', None),
+                                            'title': getattr(app.hub, 'title', None), 'deferred': list(map(str, app.hub.deferred)),
+                                            'journal': w.journal.list()[:8], 'dialogs': dialogs[-6:], 'errors': errors},
+                                           ensure_ascii=False, default=str), flush=True)
+        except Exception as exc:
+            print('DIAGNOSTIC indisponible', exc, flush=True)
     assert value, name
     checks.append(name)
 
@@ -88,6 +97,20 @@ try:
     w.submit('Synthetic progress', lambda: (w.progress(1, 2), w.progress(2, 2)))
     settle()
     check('durable_completed_task', any(t['state'] == 'completed' and t['done'] == 2 for t in w.journal.list()))
+    # RC1: a short background job (like the Serato XML watcher) no longer makes a user action
+    # fail; a real task in progress is still reported with « Tâche en cours ».
+    dialogs.clear()
+    app.hub.run('Serato', 'Vérification fictive', lambda: time.sleep(0.15), background=True)
+    w.submit('Après tâche de fond', lambda: None)
+    settle()
+    check('action_waits_for_short_background_job',
+          any(t['title'] == 'Après tâche de fond' and t['state'] == 'completed' for t in w.journal.list())
+          and not any(t == 'Tâche en cours' for t, _ in dialogs))
+    app.hub.run('Bibliothèque', 'Tâche longue fictive', lambda: time.sleep(1.5))
+    w.submit('Refusée pendant une tâche longue', lambda: None)
+    settle()
+    check('long_task_still_reported', any(t == 'Tâche en cours' for t, _ in dialogs)
+          and not any(t['title'] == 'Refusée pendant une tâche longue' for t in w.journal.list()))
     lib.show_section('roots')
     lib.index()
     settle()
