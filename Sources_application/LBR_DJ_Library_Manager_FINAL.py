@@ -27,7 +27,7 @@ ENGINES['TagStudio']=('tag_studio','Tag Studio','Tags, pochettes et renommage','
 # PERFORMANCE 3.0: RekordSync 6 engine (one session, verified backup, journal). The
 # historical 5.0.6 controller stays in modules/ for reference but is no longer routed.
 if not ALPHA_PILOT:
-    ENGINES['RekordSync']=('rekordsync_v6','RekordSync','Bibliothèque & playlists Rekordbox','6.0','Blue')
+    ENGINES['RekordSync']=('rekordsync_v6','LBR RekordSync','Bibliothèque & playlists Rekordbox · Adaptive Engine','6.0','Blue')
 for _mode,_colors in D.PALETTE.items():PALETTES[_mode].update(_colors)
 # Integrated spaces built on the Design System (no engine of their own).
 SPACE_PAGES={'Bibliotheque':('spaces','LibraryPage'),'Sauvegardes':('spaces','BackupsPage'),'Historique':('spaces','HistoryPage')}
@@ -95,7 +95,7 @@ class LBRManager(core.LBRManager):
         foot=ttk.Frame(self.side,style='Sidebar.TFrame');foot.pack(side='bottom',fill='x')
         self.side_task=tk.StringVar(self,value='● Prêt')
         ttk.Label(foot,textvariable=self.side_task,style='SideVersion.TLabel').pack(anchor='w')
-        ttk.Label(foot,text='Moteur RekordSync '+ENGINES['RekordSync'][3]+' · GPL-3.0',style='NavCaption.TLabel').pack(anchor='w',pady=(P(4),0))
+        ttk.Label(foot,text=__import__('product_status').REKORDSYNC_FULL+' · GPL-3.0',style='NavCaption.TLabel').pack(anchor='w',pady=(P(4),0))
         self.main=ttk.Frame(self,style='App.TFrame');self.main.pack(side='left',fill='both',expand=True)
         self.header=ttk.Frame(self.main,style='App.TFrame',padding=(P(22),P(16),P(22),P(10)));self.header.pack(fill='x')
         self.header.columnconfigure(1,weight=1)
@@ -263,13 +263,19 @@ class LBRManager(core.LBRManager):
         ttk.Label(box,text=f'Facteur d’échelle : {round(self.ui_factor*100)} %  ·  Écran : {self.winfo_screenwidth()} × {self.winfo_screenheight()} px',style='Body.TLabel').pack(anchor='w')
         box=D.card(appear,'Code couleur des espaces','Une couleur identifie chaque espace partout : bleu RekordSync, violet MusicGenre, orange Serato, vert Tag Studio et Sauvegardes, bleu-vert Bibliothèque.')
         about=ttk.Frame(self.setting_host,style='App.TFrame');self.setting_pages['À propos']=about
-        box=D.card(about,'LBR DJ Library Manager',VERSION+' · LBR Software · Logiciel libre sous licence GPL-3.0-or-later',caption='À propos',accent='blue')
+        import product_status as PS
+        box=D.card(about,'LBR DJ Library Manager',VERSION+' ('+PS.RELEASE_STAGE+') · lanceur '+PS.LAUNCHER_VERSION+' · LBR Software · Logiciel libre sous licence GPL-3.0-or-later',caption='À propos',accent='blue')
         D.toolbar(box,[('Guide utilisateur',self.open_guide,'primary'),('Ouvrir les journaux',self.open_logs),('Diagnostic installation',self.diagnose_install),('Historique des tâches',lambda:self.show_page('Historique'))])
         box=D.card(about,'Modules intégrés',None)
         for _,title,desc,version,_ in ENGINES.values():
             row=ttk.Frame(box,style='Card.TFrame');row.pack(fill='x',pady=D.px(self,2))
             ttk.Label(row,text=title,style='Body.TLabel').pack(side='left');ttk.Label(row,text='  '+desc,style='Small.TLabel').pack(side='left')
             D.badge(row,version,'info',side='right')
+        box=D.card(about,'Composants tiers','Intégrés tels quels et crédités à leurs auteurs ; ils ne sont pas développés par LBR. Licences dans le dossier Licences.')
+        for name,version,note in PS.THIRD_PARTY:
+            row=ttk.Frame(box,style='Card.TFrame');row.pack(fill='x',pady=D.px(self,2))
+            ttk.Label(row,text=name,style='Body.TLabel').pack(side='left');ttk.Label(row,text='  '+note,style='Small.TLabel').pack(side='left')
+            D.badge(row,version,'neutral',side='right')
         D.notice(about,'WAV et marqueurs Serato','Les WAV sont compatibles avec les crates Serato. Le transfert des Hot Cues et boucles vers les WAV n’est pas pris en charge : leurs marqueurs sont ignorés et signalés.','warn')
         self.show_settings('Configuration')
     def make_settings_footer(self,parent):pass
@@ -277,6 +283,13 @@ class LBRManager(core.LBRManager):
         def job():
             from diagnostics import write_report
             path=write_report()
+            # diagnostics.py is a pinned historical file: its report is completed here with the
+            # current product identity (its own application label dates from version 4.0).
+            import json,product_status
+            data=json.loads(path.read_text(encoding='utf-8'))
+            data['application_historique']=data.pop('application',None)
+            data.update(product_status.report())
+            path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
             self.hub.ui(messagebox.showinfo,'Diagnostic enregistré','Rapport enregistré :\n'+str(path),parent=self)
         self.hub.run('Manager','Diagnostic installation',job)
     def open_logs(self):

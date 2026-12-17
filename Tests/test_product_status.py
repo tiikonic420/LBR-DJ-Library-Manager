@@ -1,0 +1,191 @@
+"""PERFORMANCE 3.0 RC1 — module status and official identity (synthetic profile only).
+
+* LBR RekordSync 6.0 — Adaptive Engine: official name, version 6.0, engine « Adaptive Engine »;
+* its status is « FINAL » only when the package records a confirmed final qualification;
+  from the sources, or when the build skipped the tests, it is never shown as FINAL;
+* the software stays « Release Candidate », distinct from the engine status;
+* third-party components stay credited as third-party;
+* the home page « État des modules » shows name, version, engine, status, validation and
+  compatibility for every module, in both themes;
+* the diagnostic report carries the current identity (the pinned diagnostics.py is untouched).
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Sources_application"
+sys.path[:0] = [str(SOURCE), str(SOURCE / "modules")]
+TEMP = tempfile.TemporaryDirectory(prefix="lbr_product_status_")
+for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+    os.environ[key] = TEMP.name
+os.environ["LBR_RS_HOME"] = str(Path(TEMP.name) / "rs-home")
+os.environ["LBR_RS_BACKUPS"] = str(Path(TEMP.name) / "rs-backups")
+
+import product_status as PS  # noqa: E402
+import release_info  # noqa: E402
+
+
+class Identity(unittest.TestCase):
+    def test_official_rekordsync_identity(self):
+        self.assertEqual(PS.REKORDSYNC_FULL, "LBR RekordSync 6.0 — Adaptive Engine")
+        row = PS.modules({})[0]
+        self.assertEqual((row["key"], row["name"], row["version"], row["engine"]),
+                         ("RekordSync", "LBR RekordSync", "6.0", "Adaptive Engine"))
+        self.assertEqual(row["validation"], "Validé par le Product Owner")
+
+    def test_final_only_with_confirmed_qualification(self):
+        confirmed = {"tests": "passed", "rekordsync_qualification": "confirmed"}
+        self.assertEqual(PS.modules(confirmed)[0]["status"], "FINAL")
+        for record in ({}, None, {"tests": "skipped", "rekordsync_qualification": "pending"},
+                       {"tests": "passed"}, {"tests": "skipped", "rekordsync_qualification": "confirmed"}):
+            status = PS.modules(record if record is not None else {})[0]["status"]
+            self.assertNotEqual(status, "FINAL", record)
+        # From the sources (no VERSIONS.json beside the application) nothing is FINAL by default.
+        self.assertIsNone(PS.package_record(Path(TEMP.name) / "absent"))
+
+    def test_package_record_read_from_portable_layout(self):
+        base = Path(TEMP.name) / "portable"
+        base.mkdir()
+        (base / "VERSIONS.json").write_text(json.dumps({"tests": "passed", "rekordsync_qualification": "confirmed",
+                                                        "stable": False}), encoding="utf-8-sig")
+        record = PS.package_record(base)
+        self.assertTrue(PS.rekordsync_qualified(record))
+
+    def test_software_stays_release_candidate(self):
+        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 RC1")
+        soft = PS.software()
+        self.assertEqual(soft["stage"], "Release Candidate")
+        self.assertEqual(soft["launcher"], "3.0.0.4")
+        self.assertFalse(soft["stable"])
+        launcher = (ROOT / "Build" / "Launcher.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('AssemblyFileVersion("3.0.0.4")', launcher)
+
+    def test_no_invented_validation(self):
+        for row in PS.modules({}):
+            for field in ("name", "version", "engine", "status", "validation", "compatibility"):
+                self.assertTrue(row[field], (row["key"], field))
+        # Only modules the Product Owner actually validated may say so without qualification.
+        owners = {r["key"] for r in PS.modules({}) if r["validation"].startswith("Validé par le Product Owner")}
+        self.assertEqual(owners, {"RekordSync"})
+
+    def test_third_party_credits_kept(self):
+        names = " ".join(n for n, _, _ in PS.THIRD_PARTY)
+        for name in ("rbsync", "pyrekordbox", "SQLAlchemy", "SQLCipher"):
+            self.assertIn(name, names)
+        self.assertTrue(all("tierce" in note for _, _, note in PS.THIRD_PARTY))
+        report = PS.report()
+        self.assertEqual(report["rekordsync"], PS.REKORDSYNC_FULL)
+        self.assertIn("RC1", report["application"])
+
+    def test_engine_unchanged(self):
+        # The identity change is presentation only: engine version, paths and preferences unchanged.
+        import rekord_engine as engine
+        self.assertEqual(engine.ENGINE_VERSION, "6.0.0")
+        self.assertTrue(str(engine.backups_root()).endswith("rs-backups"))
+        import rekordsync_v6
+        self.assertEqual(rekordsync_v6.APP, "RekordSync")
+        self.assertTrue(str(rekordsync_v6.settings_path()).endswith("interface.json"))
+
+
+class TableSort(unittest.TestCase):
+    """RC1 audit fix: formatted sizes and day-first dates sort by their real value."""
+
+    def test_size_and_date_columns_sort_by_value(self):
+        import tkinter as tk
+        import lbr_design as D
+        root = tk.Tk()
+        try:
+            table = D.DataTable(root, [("created", "Date", 120), ("size", "Taille", 80)])
+            rows = [{"created": D.human_date(c), "_sort_created": c, "size": D.human_size(s), "_sort_size": s, "_id": n}
+                    for n, (c, s) in enumerate([("2026-01-31T10:00:00", 2 * 1024 ** 3), ("2025-12-01T09:00:00", 900),
+                                                ("2026-12-02T08:00:00", 50 * 1024 ** 2)])]
+            table.load(rows, key=lambda r: r["_id"])
+            root.update()
+            table.sort("size")
+            self.assertEqual(table.tree.get_children(), ("1", "2", "0"))
+            table.sort("created")
+            self.assertEqual(table.tree.get_children(), ("1", "0", "2"))
+            table.sort("created")
+            self.assertEqual(table.tree.get_children(), ("2", "0", "1"))
+        finally:
+            root.destroy()
+
+
+class HomePage(unittest.TestCase):
+    def test_module_status_card_and_versions(self):
+        import rekordsync_v5_0_6 as rb
+        import rekordbox_serato_v1_4 as se
+        rb.rbsync_python = lambda: None
+        se.find_serato_roots = lambda: []
+        import studio_dialogs
+        studio_dialogs.StudioDialogs.show = lambda self, title, message, **k: (k.get("choices") or (("", None),))[-1][1]
+        from LBR_DJ_Library_Manager_FINAL import LBRManager
+        app = LBRManager()
+        errors = []
+        app.report_callback_exception = lambda *a: errors.append(str(a))
+        try:
+            app.show_page("Accueil")
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not app.dashboard.module_rows:
+                app.update(); time.sleep(.01)
+            dash = app.dashboard
+            self.assertEqual(set(dash.module_rows), {"RekordSync", "TagStudio", "MusicGenre", "Serato",
+                                                    "Bibliotheque", "Sauvegardes"})
+            texts = []
+            def walk(widget):
+                for child in widget.winfo_children():
+                    try:
+                        texts.append(str(child.cget("text")))
+                    except Exception:
+                        pass
+                    walk(child)
+            walk(dash)
+            joined = "\n".join(texts)
+            for expected in ("LBR RekordSync", "6.0 · Adaptive Engine", "Validation : Validé par le Product Owner",
+                             "Release Candidate", "PERFORMANCE 3.0 RC1", "Compatibilité :"):
+                self.assertIn(expected, joined)
+            badge = dash.module_rows["RekordSync"]
+            self.assertIn(str(badge.cget("text")).strip(), ("FINAL", "Qualification finale en attente"))
+            # Running from the sources: no package record, hence never FINAL here.
+            self.assertEqual(str(badge.cget("text")).strip(), "Qualification finale en attente")
+            for mode in ("clair", "sombre"):
+                app.set_theme(mode)
+                app.update()
+                self.assertTrue(dash.module_rows["RekordSync"].winfo_exists())
+            # Official name in the module header and the sidebar caption; discreet engine mention.
+            app.show_page("RekordSync")
+            app.update()
+            self.assertEqual(app.heading.cget("text"), "LBR RekordSync")
+            self.assertIn("LBR Adaptive Engine", app.subtitle.cget("text"))
+            self.assertIn(PS.REKORDSYNC_FULL, "\n".join(str(w.cget("text")) for w in app.side.winfo_children()
+                                                         for w in [w] + list(w.winfo_children())
+                                                         if "text" in w.keys()))
+            # Diagnostic report: current identity added, historical label kept separately.
+            deadline = time.monotonic() + 30     # one task at a time: wait for the RekordSync status read
+            while time.monotonic() < deadline and (app.hub.busy or app.hub.deferred):
+                app.update(); time.sleep(.01)
+            app.diagnose_install()
+            self.assertTrue(app.hub.busy)
+            deadline = time.monotonic() + 30
+            path = Path(TEMP.name) / "LBR-DJ-Library-Manager" / "logs" / "diagnostic-installation.json"
+            while time.monotonic() < deadline and (app.hub.busy or not path.is_file()):
+                app.update(); time.sleep(.01)
+            app.update()
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["rekordsync"], PS.REKORDSYNC_FULL)
+            self.assertIn("RC1", data["application"])
+            self.assertIn("4.0 RC2", data["application_historique"])
+            self.assertEqual(errors, [])
+        finally:
+            if not app.hub.busy:
+                app.hub.shutdown()
+                app.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

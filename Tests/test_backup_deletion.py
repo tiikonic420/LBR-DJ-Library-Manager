@@ -219,7 +219,7 @@ class BackupDeletion(unittest.TestCase):
         preview, _ = self.run_plan([self.row(rows, rb1), self.row(rows, self.ws.store.root / st)], rows)
         self.assertEqual(preview["last_of_module"], ["MusicGenre"])
         preview, _ = self.run_plan([self.row(rows, rb1), self.row(rows, rb2)], rows)
-        self.assertEqual(preview["last_of_module"], ["RekordSync"])
+        self.assertEqual(preview["last_of_module"], ["LBR RekordSync"])
 
     def test_partial_deletion_is_not_reported_as_success_and_can_be_finished(self):
         rb = self.rekord_backup()

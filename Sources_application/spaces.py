@@ -183,7 +183,8 @@ class LibraryPage(SpacePage):
         self.kpi["duration"].set(f"{hours:.0f} h" if hours >= 1 else f"{(data['duration'] or 0) / 60:.0f} min",
                                  f"{data['no_bpm'] or 0} sans BPM")
         self.kpi["size"].set(D.human_size(data["size"] or 0), f"{data['no_year'] or 0} sans année")
-        self.format_table.load([{"format": (r["format"] or "?").upper(), "tracks": r["tracks"], "size": D.human_size(r["size"] or 0)}
+        self.format_table.load([{"format": (r["format"] or "?").upper(), "tracks": r["tracks"], "size": D.human_size(r["size"] or 0),
+                                 "_sort_size": r["size"] or 0}
                                 for r in data["formats"]])
         self.genre_table.load(data["genres_top"])
         dates = self.workspace.config.get("analyses", {}).get("dates", {})
@@ -747,7 +748,7 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
     """Inventory of every module's backups. Read-only (hashing only when ``full``)."""
     import backup_deletion as BD
     rows = []
-    # 1. RekordSync 6 — library backups (master.db and companions).
+    # 1. LBR RekordSync 6.0 — Adaptive Engine: library backups (master.db and companions).
     try:
         import rekord_engine as engine
         kinds = {"pre-sync": "Avant synchronisation", "manual": "Manuelle", "pre-repair": "Avant réparation",
@@ -768,13 +769,13 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
                 special = "divergent"
             if state == "kept_after_interruption" or (state and state.endswith(("writing", "restoring", "failed"))):
                 special = special or "interrupted"
-            rows.append({"source": "rekordsync", "id": b["id"], "module": "RekordSync", "created": b["created"],
+            rows.append({"source": "rekordsync", "id": b["id"], "module": "LBR RekordSync", "created": b["created"],
                          "kind": kinds.get(b["kind"], b["kind"]), "size": b["size"], "integrity": integrity,
                          "version": "Moteur " + str((engine.read_json(Path(b["path"]) / "manifest.json", {}) or {}).get("engine", "?")),
                          "operation": operation, "special": special, "path": b["path"], "raw": b,
-                         "restore": "Parcours dédié RekordSync" + (" (état divergent)" if special == "divergent" else "")})
+                         "restore": "Parcours dédié LBR RekordSync" + (" (état divergent)" if special == "divergent" else "")})
     except Exception as exc:  # engine unavailable: the other modules remain listed
-        rows.append({"source": "error", "id": "rekordsync-error", "module": "RekordSync", "created": "", "kind": "Inventaire",
+        rows.append({"source": "error", "id": "rekordsync-error", "module": "LBR RekordSync", "created": "", "kind": "Inventaire",
                      "size": None, "integrity": "incomplete", "version": "—", "operation": str(exc)[:200], "special": None,
                      "path": "", "restore": "—"})
     # 2. Common store — Tag Studio, MusicGenre, Serato markers/crates, batch tags, playlists, XML repairs.
@@ -887,7 +888,7 @@ class BackupsPage(SpacePage):
                             ("Vérifier l'intégrité (SHA-256)", lambda: self.refresh(True), "primary"),
                             ("Restaurer…", self.restore, "warning"), ("Détails", self.details),
                             ("Ouvrir le dossier", self.open_selected),
-                            ("Sauvegarde RekordSync maintenant", self.rekord_backup),
+                            ("Sauvegarde LBR RekordSync maintenant", self.rekord_backup),
                             ("Supprimer la sélection…", self.delete_selection, "danger")])
         legend = D.card(legend, padding=10)
         D.wrap_label(ttk.Label(legend, style="Small.TLabel", justify="left", text=(
@@ -954,7 +955,8 @@ class BackupsPage(SpacePage):
                 selection.append(dict(row, integrity_text=text, kind_tag=kind))
         display = [{"module": r["module"], "created": D.human_date(r["created"]), "kind": r["kind"],
                     "size": D.human_size(r["size"]), "integrity": r["integrity_text"], "version": r["version"],
-                    "operation": r["operation"], "restore": r["restore"], "_id": r["id"], "_tag": r["kind_tag"]}
+                    "operation": r["operation"], "restore": r["restore"], "_id": r["id"], "_tag": r["kind_tag"],
+                    "_sort_size": r["size"] or 0, "_sort_created": r["created"] or ""}
                    for r in selection]
         self.table.load(display, key=lambda r: r["_id"], tag=lambda r: {"ok": "ok", "warn": "warn", "error": "error"}.get(r["_tag"], "muted"))
         if not display:
@@ -1235,7 +1237,7 @@ class HistoryPage(SpacePage):
                 duration = f"{seconds:.1f} s" if seconds < 60 else f"{seconds / 60:.1f} min"
             except (TypeError, ValueError):
                 duration = "—"
-            out.append({"created": D.human_date(r["created"]), "owner": r["owner"], "title": r["title"], "state": label,
+            out.append({"created": D.human_date(r["created"]), "_sort_created": r["created"] or "", "owner": r["owner"], "title": r["title"], "state": label,
                         "progress": f"{r['done']} / {r['total']}" if r["total"] else (str(r["done"]) if r["done"] else "—"),
                         "duration": duration, "_id": r["id"], "_kind": kind})
         self.table.load(out, key=lambda r: r["_id"], tag=lambda r: {"ok": None, "error": "error", "warn": "warn"}.get(r["_kind"]))

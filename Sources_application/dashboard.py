@@ -1,10 +1,8 @@
-"""Professional dashboard (PERFORMANCE 3.0 Beta 2).
+"""Professional dashboard (PERFORMANCE 3.0 Beta 2; « État des modules » from product_status since RC1).
 
 Every figure is real and read-only. Data is gathered on a background thread after
 startup (never during it); an unavailable figure says so and how to obtain it.
 """
-import json
-import os
 import sqlite3
 import threading
 import time
@@ -173,14 +171,24 @@ class Dashboard(ttk.Frame):
         self.ops_host = ttk.Frame(ops, style="Card.TFrame")
         self.ops_host.pack(fill="x")
         ttk.Label(self.ops_host, text="Chargement…", style="Small.TLabel").pack(anchor="w")
-        mods = D.card(side, "État des modules", None)
-        self.module_rows = {}
-        for key, title, version in self._modules():
+        # RC1: versions and statuses come from product_status (single source of truth).
+        import product_status as PS
+        soft = PS.software()
+        mods = D.card(side, "État des modules", f"Logiciel : {soft['release']} — {soft['stage']} "
+                      f"(lanceur {soft['launcher']}). Le statut de chaque moteur est distinct de celui du logiciel.")
+        self.module_rows, self.module_status = {}, {}
+        for info in PS.modules():
             row = ttk.Frame(mods, style="Card.TFrame")
-            row.pack(fill="x", pady=D.px(self, 2))
-            ttk.Label(row, text=title, style="Body.TLabel").pack(side="left")
-            ttk.Label(row, text=version, style="Small.TLabel").pack(side="left", padx=D.px(self, 6))
-            self.module_rows[key] = D.badge(row, "Prêt", "neutral", side="right")
+            row.pack(fill="x", pady=D.px(self, 3))
+            head = ttk.Frame(row, style="Card.TFrame")
+            head.pack(fill="x")
+            ttk.Label(head, text=info["name"], style="Body.TLabel").pack(side="left")
+            ttk.Label(head, text=f"{info['version']} · {info['engine']}", style="Small.TLabel").pack(side="left", padx=D.px(self, 6))
+            self.module_rows[info["key"]] = D.badge(head, info["status"], info["status_kind"], side="right")
+            detail = D.wrap_label(ttk.Label(row, text=f"Validation : {info['validation']}\nCompatibilité : {info['compatibility']}",
+                                            style="Small.TLabel", justify="left"))
+            detail.pack(anchor="w", fill="x")
+            self.module_status[info["key"]] = info
         D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. "
                  "Hot Cues / Saved Loops WAV sont ignorés. Le transfert de leurs marqueurs n'est pas pris en charge ; "
                  "chaque fichier concerné est signalé dans le rapport.", "warn")
@@ -190,9 +198,6 @@ class Dashboard(ttk.Frame):
             self._apply(self._data, rebuild=True)
         self.queue_draw()
 
-    def _modules(self):
-        engines = self.app.engines
-        return [(k, engines[k][1], engines[k][3]) for k in ("TagStudio", "MusicGenre", "RekordSync", "Serato") if k in engines]
 
     def _tile(self, parent, key, desc):
         info = D.SPACE_INFO[key]
@@ -270,9 +275,7 @@ class Dashboard(ttk.Frame):
             b.create_rectangle(x0 - D.px(self, 6), y0 - D.px(self, 4), x1 + D.px(self, 6), y1 + D.px(self, 4),
                                fill="#2b52c8", outline="")
             b.tag_raise(text)
-        for key, badge in self.module_rows.items():
-            loaded = key in self.app.apps and self.app.apps[key] is not None
-            D.set_badge(badge, "Ouvert" if loaded else "Prêt", "ok" if loaded else "neutral")
+
         for tile in self.module_tiles.values():
             icon, info = tile._icon
             icon.configure(image=self.app.skin.icon(info["icon"], c[info["accent"]], D.px(self, 34)))

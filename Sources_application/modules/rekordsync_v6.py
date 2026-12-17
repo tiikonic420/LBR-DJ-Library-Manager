@@ -1,4 +1,4 @@
-"""RekordSync 6 — interface of the PERFORMANCE 3.0 engine (rekord_engine.py).
+"""LBR RekordSync 6.0 — Adaptive Engine: interface of the PERFORMANCE 3.0 engine (rekord_engine.py).
 
 Every library operation runs in a separate worker process (the bundled Python), so the
 interface never blocks and SQLite handles are always released when the worker exits.
@@ -14,7 +14,8 @@ from tkinter import ttk
 
 ENGINE6 = True               # recognised by the main window: no legacy wrappers
 _lbr_safety = True           # the engine has its own verified backup and journal
-APP = "RekordSync"
+APP = "RekordSync"           # internal owner key (journal, spaces); never shown as such
+DISPLAY = "LBR RekordSync"   # official visible name (product_status.REKORDSYNC_FULL)
 VERSION = "6.0"
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "rekord_engine.py"
@@ -100,7 +101,7 @@ class EngineCall:
             pass
         if result is None:
             result = {"ok": False, "code": "worker_crashed",
-                      "message": "Le moteur RekordSync s'est arrêté de façon inattendue.",
+                      "message": "Le moteur LBR RekordSync s'est arrêté de façon inattendue.",
                       "details": {"stderr": stderr[-4000:]}}
         return result
 
@@ -329,7 +330,7 @@ class App(ttk.Frame):
         if message:
             self.status.set(f"{self.status.get().split(' — ')[0]} — {message} ({done}/{total})")
 
-    def fail(self, result, title="RekordSync"):
+    def fail(self, result, title=DISPLAY):
         self.status.set(result.get("message", "Erreur"))
         message = result.get("message", "Erreur inconnue.")
         problems = (result.get("details") or {}).get("problems")
@@ -352,7 +353,8 @@ class App(ttk.Frame):
                 parts.append(f"Rekordbox installé {v['rekordbox_installed']}")
             if v.get("library_declared"):
                 parts.append(f"bibliothèque déclarée {v['library_declared']}")
-            parts.append(f"moteur {v.get('engine')} • pyrekordbox {v.get('pyrekordbox')}")
+            import product_status
+            parts.append(f"{product_status.REKORDSYNC_FULL} (moteur {v.get('engine')}) • pyrekordbox {v.get('pyrekordbox')} (tiers)")
             if data.get("running"):
                 parts.append("⚠ Rekordbox est ouvert (lecture seule jusqu'à sa fermeture)")
             self.library_info.set("  •  ".join(parts))
@@ -469,11 +471,11 @@ class App(ttk.Frame):
 
     def analyse(self):
         if not self.source.get().strip():
-            self.dialogs().showwarning(APP, "Choisis d'abord le dossier musical source.")
+            self.dialogs().showwarning(DISPLAY, "Choisis d'abord le dossier musical source.")
             return
         names = self.selected_names()
         if self.tree.get_children() and not names:
-            self.dialogs().showwarning(APP, "Coche au moins une playlist.")
+            self.dialogs().showwarning(DISPLAY, "Coche au moins une playlist.")
             return
         self.persist()
         request = self.base_request() | {
@@ -519,7 +521,7 @@ class App(ttk.Frame):
             self.append("ℹ " + text)
         if preview["blocking"]:
             self.status.set("Synchronisation impossible : " + " ; ".join(preview["blocking"]))
-            self.dialogs().showwarning(APP, "Synchronisation impossible pour l'instant :\n\n"
+            self.dialogs().showwarning(DISPLAY, "Synchronisation impossible pour l'instant :\n\n"
                                        + "\n".join("• " + b for b in preview["blocking"])
                                        + "\n\nLance « Diagnostic et réparation » pour une solution adaptée.")
         self.busy(False)
@@ -592,7 +594,7 @@ class App(ttk.Frame):
 
     def show_details(self):
         if not self.preview:
-            self.dialogs().showinfo(APP, "Lance d'abord l'analyse pour voir les changements détaillés.")
+            self.dialogs().showinfo(DISPLAY, "Lance d'abord l'analyse pour voir les changements détaillés.")
             return
         selection = self.tree.selection() or self.tree.get_children()
         out = []
@@ -834,7 +836,7 @@ class App(ttk.Frame):
                 "allow_divergent": info.get("operation") == "restore"}, self._restored)
         elif choice == "keep":
             self.run_engine("Validation de l'état actuel", "resolve_journal", {"confirm": True},
-                            lambda r: self.dialogs().showinfo(APP, "État actuel conservé ; la sauvegarde reste disponible.")
+                            lambda r: self.dialogs().showinfo(DISPLAY, "État actuel conservé ; la sauvegarde reste disponible.")
                             if r.get("ok") else self.fail(r))
 
     def _restored(self, result):

@@ -125,6 +125,10 @@ $Commit = try { (& git -C $Root rev-parse HEAD) } catch { "" }
     rbsync = '0.2.0'; pyrekordbox = '0.4.4'; sqlalchemy = '2.0.44'; sqlcipher3_wheels = '0.5.7'
     rbsync_source_sha256 = (Get-FileHash (Join-Path $Root 'Licences\rbsync-source.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
     source_commit = "$Commit"; tests = $(if ($SkipTests) { 'skipped' } else { 'passed' })
+    # LBR RekordSync 6.0 — Adaptive Engine: « FINAL » is shown only when this build ran and passed
+    # every qualification suite (engine integrity hash included). Skipped tests never confirm it.
+    rekordsync = 'LBR RekordSync 6.0 — Adaptive Engine'; rekordsync_qualification = $(if ($SkipTests) { 'pending' } else { 'confirmed' })
+    launcher_version = '3.0.0.4'; release_stage = 'Release Candidate'
     windows_manual = 'pending (Product Owner)'; real_rekordbox_validation = 'pending (Product Owner)'
     stable = $false
 } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Payload 'VERSIONS.json')

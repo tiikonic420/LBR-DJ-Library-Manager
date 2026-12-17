@@ -18,7 +18,6 @@ Worker : python rekord_delete.py delete_preview|delete_apply (même protocole JS
 from __future__ import annotations
 
 import datetime as _dt
-import os
 import shutil
 import sys
 import time

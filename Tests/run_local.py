@@ -57,6 +57,7 @@ def main():
             ('serato_markers', root / 'Tests/test_serato_markers.py', []),
             ('rekordsync_delete', root / 'Tests/test_rekord_delete.py', []),
                 ('backup_deletion', root / 'Tests/test_backup_deletion.py', []),
+                ('product_status', root / 'Tests/test_product_status.py', []),
         ]
         if args.gui:
             jobs += [

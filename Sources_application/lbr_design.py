@@ -49,7 +49,7 @@ SPACES = [
     ("Accueil", "Accueil", "home", "blue", "ESPACE"),
     ("TagStudio", "Tag Studio", "tag", "green", "MODULES"),
     ("MusicGenre", "MusicGenre", "music", "purple", "MODULES"),
-    ("RekordSync", "RekordSync", "sync", "blue", "MODULES"),
+    ("RekordSync", "LBR RekordSync", "sync", "blue", "MODULES"),
     ("Serato", "Rekordbox → Serato", "transfer", "orange", "MODULES"),
     ("Bibliotheque", "Bibliothèque intelligente", "library", "teal", "BIBLIOTHÈQUE"),
     ("Sauvegardes", "Sauvegardes et récupération", "shield", "green", "BIBLIOTHÈQUE"),
@@ -62,7 +62,7 @@ SUBTITLES = {
     "Accueil": "Ton environnement DJ, au même endroit.",
     "TagStudio": "Édite tes tags, tes pochettes et tes noms de fichiers.",
     "MusicGenre": "Organise les genres et les années de tes morceaux.",
-    "RekordSync": "Prépare et synchronise ta bibliothèque Rekordbox.",
+    "RekordSync": "LBR Adaptive Engine  ·  Prépare et synchronise ta bibliothèque Rekordbox.",
     "Serato": "Retrouve tes playlists et tes marqueurs dans Serato.",
     "Bibliotheque": "Indexe, recherche, analyse et organise ta musique — sans jamais supprimer un fichier.",
     "Sauvegardes": "Toutes les sauvegardes des modules, leur intégrité et leur restauration.",
@@ -466,7 +466,8 @@ class DataTable(ttk.Frame):
         reverse = self._sort == (key, False)
         self._sort = (key, reverse)
         def sort_key(item):
-            value = item[1].get(key)
+            # A hidden "_sort_<key>" value (raw size, ISO date) sorts formatted columns correctly.
+            value = item[1].get("_sort_" + key, item[1].get(key))
             if isinstance(value, (int, float)):
                 return (0, value, "")
             text = "" if value is None else str(value)
