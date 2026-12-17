@@ -178,9 +178,10 @@ class BackupStore:
                 if not item['existed']:
                     raise Conflict('Création conservée : suppression automatique refusée : ' + str(target))
             staged = []
+            safety = None
             try:
                 # Prepare all restored bytes and an emergency snapshot first.
-                self.create([e['path'] for e in entries], 'Avant restauration ' + identifier)
+                safety = self.create([e['path'] for e in entries], 'Avant restauration ' + identifier)
                 for item in entries:
                     checkpoint()
                     target = Path(item['path'])
@@ -200,6 +201,9 @@ class BackupStore:
                     item['expected'] = item['sha256']
                     item['state'] = 'restored'
                     atomic_json(self._folder(identifier) / 'manifest.json', data)
+                # RC1: the safety snapshot is complete once the restore succeeded; an
+                # unmarked (« prepared ») safety snapshot now means an interrupted restore.
+                self.mark(safety, 'finished')
                 return len(entries)
             finally:
                 for _, temp in staged:

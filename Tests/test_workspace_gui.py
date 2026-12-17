@@ -136,6 +136,36 @@ try:
     labels = {r['kind'] for r in backups.rows}
     check('backups_centre_lists_batch_backup', 'Tags par lots' in labels)
     check('backup_rows_have_version', all(r['version'] for r in backups.rows if r['source'] == 'store'))
+    # RC1: manual deletion of selected backups (synthetic fixture file, never the music).
+    fixture = Path(temp.name) / 'fixture.txt'
+    fixture.write_text('fictif', encoding='utf-8')
+    made = []
+    for _ in range(2):
+        with w.store.protect([str(fixture)], 'MusicGenre') as identifier:
+            made.append(identifier)
+    backups.refresh(False)
+    settle()
+    for _ in range(30):
+        app.update(); time.sleep(.01)
+    backups.table.tree.selection_set(made)
+    app.update()
+    check('backup_multi_selection_summary', backups.selection_info.get().startswith('2 sauvegarde(s) sélectionnée(s)'))
+    wav_before = wav.read_bytes()
+    dialogs.clear()
+    backups.delete_selection()
+    for _ in range(4):
+        settle()
+        for _ in range(20):
+            app.update(); time.sleep(.01)
+    titles = [t for t, _ in dialogs]
+    check('backup_deletion_confirmed_then_last_backup_warning',
+          titles[:2] == ['Supprimer des sauvegardes', 'Dernière sauvegarde de ce module'])
+    check('backup_deletion_result_reported', 'Suppression terminée' in titles)
+    ids = {r['id'] for r in backups.rows}
+    check('backup_deletion_table_refreshed', not (set(made) & ids) and 'Tags par lots' in {r['kind'] for r in backups.rows})
+    check('backup_deletion_keeps_originals', fixture.read_text(encoding='utf-8') == 'fictif' and wav.read_bytes() == wav_before)
+    check('backup_deletion_journalled', any(t['title'] == 'Supprimer des sauvegardes' and t['state'] == 'completed'
+                                             for t in w.journal.list()))
     app.show_page('Historique')
     history.refresh()
     for _ in range(80):

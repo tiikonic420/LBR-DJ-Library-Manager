@@ -56,6 +56,7 @@ def main():
             ('rekordsync_engine', root / 'Tests/test_rekord_engine.py', []),
             ('serato_markers', root / 'Tests/test_serato_markers.py', []),
             ('rekordsync_delete', root / 'Tests/test_rekord_delete.py', []),
+                ('backup_deletion', root / 'Tests/test_backup_deletion.py', []),
         ]
         if args.gui:
             jobs += [

@@ -723,8 +723,29 @@ STATUS = {
 }
 
 
+def deletion_context(workspace, serato_root, rekordbox_db=None, protections=True):
+    """Locations and protections for the manual deletion of backups (RC1)."""
+    import backup_deletion as BD
+    rekord_root, journal = None, (lambda: None)
+    protected = list(getattr(workspace, "roots", []) or [])
+    if serato_root:
+        protected.append(serato_root)
+    try:
+        import rekord_engine as engine
+        rekord_root = engine.backups_root()
+        journal = engine.read_journal
+        for db in ((rekordbox_db, engine.default_db_path()) if protections else ()):
+            if db:
+                protected.append(str(Path(db).parent))
+    except Exception:
+        pass
+    return BD.Context(rekord_root=rekord_root, store=workspace.store, serato_root=serato_root,
+                      protected=protected, journal=journal)
+
+
 def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None):
     """Inventory of every module's backups. Read-only (hashing only when ``full``)."""
+    import backup_deletion as BD
     rows = []
     # 1. RekordSync 6 — library backups (master.db and companions).
     try:
@@ -734,6 +755,8 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
                  "safety-before-restore": "Sécurité avant restauration"}
         for b in engine.list_backups(full=full):
             checkpoint()
+            if b["id"].endswith(BD.RESIDUE):
+                continue  # listed below as « Suppression inachevée »
             integrity = b["integrity"]
             state = b.get("operation_state")
             operation = {"verified": "Écriture terminée et vérifiée", "restored": "Restauration terminée",
@@ -779,6 +802,9 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
             except Exception:
                 integrity = "corrupt"
         states = {item.get("state") for item in data["files"]}
+        unresolved = BD.store_unresolved(store, data)
+        if not unresolved:
+            states.discard("prepared")
         operation = ("Opération interrompue" if "prepared" in states else
                      "Échec — originaux restaurés" if "failed" in states else
                      "Restaurée" if "restored" in states else "Écriture terminée")
@@ -793,6 +819,8 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
         if base.is_dir():
             for folder in sorted((p for p in base.iterdir() if p.is_dir()), reverse=True):
                 checkpoint()
+                if folder.name.endswith(BD.RESIDUE):
+                    continue
                 size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
                 kind = ("Hot Cues (fichiers audio)" if folder.name.startswith("HotCues-") else
                         "Sécurité avant restauration" if folder.name.startswith("avant-restauration") else "Crates")
@@ -802,6 +830,11 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
                              "created": created, "kind": "Archive " + kind, "size": size, "integrity": "unverifiable",
                              "version": "—", "operation": "Archive historique Serato", "special": None, "path": str(folder),
                              "restore": "Ouvrir le dossier (copie simple)"})
+    # 4. Leftovers of an interrupted deletion (never presented as usable backups).
+    try:
+        rows.extend(BD.residues(deletion_context(workspace, serato_root, protections=False)))
+    except Exception:
+        pass
     rows.sort(key=lambda r: r.get("created") or "", reverse=True)
     return rows
 
@@ -840,17 +873,22 @@ class BackupsPage(SpacePage):
         self.table = D.DataTable(self, [("module", "Module", 150), ("created", "Date", 130), ("kind", "Type", 220),
                                         ("size", "Taille", 80, "e"), ("integrity", "Intégrité", 190), ("version", "Version", 170),
                                         ("operation", "Opération associée", 230), ("restore", "Restauration", 230)],
-                                 height=8, selectmode="browse", empty="Lecture de l'inventaire…")
+                                 height=8, selectmode="extended", empty="Lecture de l'inventaire…")
         legend = ttk.Frame(self, style="App.TFrame")
         legend.pack(side="bottom", fill="x")
         actions = ttk.Frame(self, style="App.TFrame")
         actions.pack(side="bottom", fill="x", pady=(D.px(self, 8), D.px(self, 4)))
+        # RC1: selection summary (count and space that can be freed) for manual deletion.
+        self.selection_info = tk.StringVar(self, "Aucune sauvegarde sélectionnée · Ctrl ou Maj pour en sélectionner plusieurs")
+        ttk.Label(self, textvariable=self.selection_info, style="AppCaption.TLabel").pack(side="bottom", anchor="w")
         self.table.pack(fill="both", expand=True)
+        self.table.tree.bind("<<TreeviewSelect>>", lambda e: self._selection_changed(), add="+")
         D.toolbar(actions, [("Actualiser", lambda: self.refresh(False)),
                             ("Vérifier l'intégrité (SHA-256)", lambda: self.refresh(True), "primary"),
                             ("Restaurer…", self.restore, "warning"), ("Détails", self.details),
                             ("Ouvrir le dossier", self.open_selected),
-                            ("Sauvegarde RekordSync maintenant", self.rekord_backup)])
+                            ("Sauvegarde RekordSync maintenant", self.rekord_backup),
+                            ("Supprimer la sélection…", self.delete_selection, "danger")])
         legend = D.card(legend, padding=10)
         D.wrap_label(ttk.Label(legend, style="Small.TLabel", justify="left", text=(
             "Valide : empreintes SHA-256 recalculées et conformes · Non vérifiée : complète, empreintes non recalculées "
@@ -939,7 +977,88 @@ class BackupsPage(SpacePage):
         if not rows:
             messagebox.showinfo("Sauvegardes", "Sélectionne une sauvegarde.", parent=self.app)
             return None
+        if len(rows) > 1:
+            messagebox.showinfo("Sauvegardes", "Cette action porte sur une seule sauvegarde : sélectionne-en une seule.",
+                                parent=self.app)
+            return None
         return next((r for r in self.rows if r["id"] == rows[0]["_id"]), None)
+
+    # ------------------------------------------------------------ deletion (RC1)
+    def selected_rows(self):
+        ids = {r["_id"] for r in self.table.selected()}
+        return [r for r in self.rows if r["id"] in ids]
+
+    def _selection_changed(self):
+        rows = self.selected_rows()
+        if not rows:
+            self.selection_info.set("Aucune sauvegarde sélectionnée · Ctrl ou Maj pour en sélectionner plusieurs")
+            return
+        size = sum(r.get("size") or 0 for r in rows if r.get("source") in ("rekordsync", "store", "serato"))
+        self.selection_info.set(f"{len(rows)} sauvegarde(s) sélectionnée(s) · espace libérable estimé : "
+                                f"{D.human_size(size)}")
+
+    def delete_selection(self):
+        rows = self.selected_rows()
+        if not rows:
+            messagebox.showinfo("Supprimer des sauvegardes", "Sélectionne une ou plusieurs sauvegardes.", parent=self.app)
+            return
+        import backup_deletion as BD
+        ws, root, everything = self.workspace, self.serato_root(), list(self.rows)
+        rekord = self.app.apps.get("RekordSync")
+        db = rekord.db_override.get().strip() if rekord is not None and hasattr(rekord, "db_override") else None
+
+        def work():
+            ctx = deletion_context(ws, root, db)
+            return {"plan": BD.plan(rows, everything, ctx), "ctx": ctx}
+        self.submit("Préparer la suppression de sauvegardes", work, self._confirm_deletion)
+
+    def _confirm_deletion(self, prepared):
+        import backup_deletion as BD
+        plan, ctx = prepared["plan"], prepared["ctx"]
+        refused = [f"• {r['module']} · {r['kind']} ({D.human_date(r['created'])}) : {r['reason']}" for r in plan["refused"]]
+        if not plan["items"]:
+            messagebox.showwarning("Suppression impossible", "Aucune des sauvegardes sélectionnées ne peut être supprimée :\n\n"
+                                   + "\n".join(refused), parent=self.app)
+            return
+        lines = [f"Supprimer définitivement {plan['count']} sauvegarde(s) ?",
+                 f"Espace disque libéré : {D.human_size(plan['bytes'])}.", ""]
+        lines += [f"• {i['module']} · {i['kind']} · {D.human_date(i['created'])} · {D.human_size(i['size'])}"
+                  for i in plan["items"][:40]]
+        if plan["count"] > 40:
+            lines.append(f"… et {plan['count'] - 40} autre(s).")
+        if refused:
+            lines += ["", "Non supprimées (protégées) :"] + refused[:20]
+        lines += ["", "Ces sauvegardes ne pourront plus être restaurées. Aucun fichier musical, aucune bibliothèque "
+                      "Rekordbox ou Serato active n'est touché : seuls les dossiers de sauvegarde listés sont supprimés."]
+        from studio_dialogs import StudioDialogs
+        dialogs = StudioDialogs(self.app)
+        if not dialogs.confirm("Supprimer des sauvegardes", "\n".join(lines), "Supprimer définitivement"):
+            return
+        if plan["last_of_module"]:
+            modules = ", ".join(plan["last_of_module"])
+            if not dialogs.confirm("Dernière sauvegarde de ce module", f"Attention : il s'agit de la dernière sauvegarde "
+                                       f"disponible pour : {modules}.\n\nAprès la suppression, aucun retour arrière ne sera "
+                                       "possible pour ce module tant qu'une nouvelle sauvegarde n'aura pas été créée.\n\n"
+                                       "Supprimer quand même ?", "Supprimer quand même"):
+                return
+        ws = self.workspace
+        # The confirmation runs inside the preparation task: start once the coordinator is free.
+        self.when_free(self.submit, "Supprimer des sauvegardes", lambda: BD.delete(plan, ctx, ws.checkpoint), self._deleted)
+
+    def _deleted(self, result):
+        deleted, failed, refused = result["deleted"], result["failed"], result["refused"]
+        lines = [f"{len(deleted)} sauvegarde(s) supprimée(s) · {D.human_size(result['freed'])} libéré(s)."]
+        if failed:
+            lines += ["", f"Échec pour {len(failed)} sauvegarde(s) :"]
+            lines += [f"• {f['module']} · {f['kind']} : {f['reason']}" for f in failed[:20]]
+        if refused:
+            lines += ["", f"{len(refused)} sauvegarde(s) protégée(s), non supprimée(s)."]
+        lines += ["", "L'opération est enregistrée dans le journal des suppressions."]
+        if result["complete"]:
+            messagebox.showinfo("Suppression terminée", "\n".join(lines), parent=self.app)
+        else:
+            messagebox.showwarning("Suppression incomplète", "\n".join(lines), parent=self.app)
+        self.when_free(self.refresh, False)
 
     def open_selected(self):
         row = self.selected()
@@ -1029,7 +1148,7 @@ class StoreRestoreWindow:
         identifier = self.row["id"]
         self.page.submit("Restauration sélective", lambda: {"restored": ws.store.restore(identifier, selected, ws.checkpoint)},
                          lambda r: (messagebox.showinfo("Restauration terminée", f"{r['restored']} fichier(s) restauré(s).",
-                                                        parent=self.page.app), self.page.refresh(False)))
+                                                        parent=self.page.app), self.page.when_free(self.page.refresh, False)))
 
 
 # =============================================================================
