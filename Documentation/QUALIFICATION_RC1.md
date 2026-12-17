@@ -1,0 +1,54 @@
+# Qualification — PERFORMANCE 3.0 RC1
+
+Version : **PERFORMANCE 3.0 RC1** (Release Candidate, non stable) · lanceur 3.0.0.4 ·
+branche `feature/claude-performance-final`. Tous les tests utilisent des profils isolés et
+des données **fictives** : ils ne constituent pas une validation sur une bibliothèque
+réelle (voir VALIDATION_RC1.md).
+
+## 1. Suites automatiques (27)
+
+`Build/build_portable.ps1` exécute `Tests/run_local.py --gui` avant de construire : le
+paquet n'est produit que si **les 27 suites réussissent**. Ce paquet en est la preuve ;
+`VERSIONS.json` porte `tests = passed` et `rekordsync_qualification = confirmed`. La
+même exécution est refaite par la CI GitHub (`performance3-final.yml`, contrôle du
+nombre exact de suites : 27).
+
+Les 25 suites de la Beta 3 sont conservées **sans suppression ni affaiblissement** ;
+leurs contrôles existants ont seulement été complétés (parcours de suppression dans
+`workspace_scale_*`).
+
+| Suite | Contenu |
+|---|---|
+| adapters, safety, journal_durability, library, audio_formats | adaptateurs des modules, protections d'écriture, journal durable, Bibliothèque intelligente, formats audio |
+| historical_regression, historical_invariants, capture_guard | non-régression des moteurs historiques, identité des fichiers figés, garde des captures |
+| rekordsync_engine | moteur LBR RekordSync 6.0 — Adaptive Engine sur bibliothèques fictives (synchronisation, imports, gardes, récupération, sauvegardes) |
+| serato_markers | marqueurs Serato (Hot Cues, Saved Loops, couleurs, versions ID3, formats) |
+| rekordsync_delete | suppression de playlist / dossier, et **empreinte du moteur inchangée** |
+| **backup_deletion** (nouvelle) | 14 tests : suppression de tous les modules et journal ; refus d'une opération non résolue, d'une restauration en cours, d'une écriture protégée en cours, d'un instantané non finalisé, d'une **restauration interrompue entre deux fichiers** ; chemins hors emplacements, noms inconnus, emplacements protégés, jonctions ; dernière sauvegarde signalée ; suppression partielle jamais présentée comme réussie puis terminée ; sauvegarde en cours d'utilisation intacte ; journal écrit après l'aperçu → refus au contrôle final |
+| **product_status** (nouvelle) | 10 tests : identité officielle, *FINAL* seulement avec qualification confirmée, logiciel *Release Candidate*, aucune validation inventée, crédits tiers, moteur inchangé, tri par valeur, tri de 30 000 lignes sans gel, carte *État des modules* dans les deux thèmes sans texte ni badge coupé (1400×880 et 1100×700), en-tête et barre latérale, rapport de diagnostic |
+| presentation_cache, page_focus, optional_workspace_drop | interface : cache de présentation, focus clavier par page, espace optionnel |
+| historical_gui, historical_gui_p2, historical_shutdown | interface historique et **fermeture propre des processus** |
+| rekordsync_gui | page LBR RekordSync dans l'application (moteur lancé en processus séparé, résultats affichés) |
+| workspace_scale_100 / 150 / 200 | espaces Bibliothèque, Sauvegardes, Historique ; **parcours complet de suppression des sauvegardes** (sélection multiple, confirmation, dernière sauvegarde, résultat, actualisation, originaux intacts, historique) |
+| ui_integration_100 / 125 / 150 / 200 | toutes les pages et fenêtres aux échelles Windows, deux thèmes, boutons visibles et atteignables |
+
+## 2. Contrôles complémentaires
+
+| Contrôle | Résultat |
+|---|---|
+| Intégrité du moteur RekordSync | `rekord_engine.py` identique à la Beta 3 (empreinte normalisée vérifiée par `rekordsync_delete`) ; `ENGINE_VERSION` 6.0.0 |
+| Modules historiques | fichiers figés identiques à la référence (`historical_invariants`) |
+| Marqueurs Serato et formats audio | `serato_markers`, `audio_formats` |
+| Interfaces, thèmes, échelles | `ui_integration_*`, `workspace_scale_*`, `product_status` |
+| Portable | runtime privé Python 3.13 contrôlé, moteur lancé dans le runtime copié, auto-test de démarrage de l'interface sur profil isolé, aucun bytecode livré |
+| Vulnérabilités des dépendances | `pip-audit` : aucune vulnérabilité connue sur les 14 paquets épinglés (rbsync, archive locale, non couvert) — AUDIT_FINAL_RC1.md §5 |
+| Intégrité du paquet | `SHA256_FICHIERS.txt` (empreinte de chaque fichier livré) ; empreinte du ZIP publiée à côté (`.sha256`) et dans le rapport de livraison |
+| Analyse antivirus | Microsoft Defender (analyse à la demande, protections intactes) du ZIP et de son contenu extrait : résultat dans le rapport de livraison et dans cette page sur GitHub |
+| Benchmarks | 20k / 50k / 100k pistes fictives : PERFORMANCE_RC1.md |
+
+## 3. Ce qui reste à valider par le Product Owner
+
+- Suppression des sauvegardes, état des modules et nouveau nom dans ton environnement de
+  test (VALIDATION_RC1.md).
+- Aucun test n'a été fait sur ta bibliothèque Rekordbox ou Serato réelle.
+- La RC1 ne devient stable qu'après ta validation.
