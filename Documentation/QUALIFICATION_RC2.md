@@ -39,6 +39,24 @@ réel d'affichage, corrigé : sur une rangée trop étroite, le libellé passe s
 Nouveau contrôle `serato_force_markers_two_lines_when_narrow` ; le contrôle « bouton visible
 et non coupé » est inchangé.
 
+Deuxième CI (ce31db9) en échec : `ui_integration_150` bloquée dès le premier affichage de la
+fenêtre (page d'accueil, échelle 150 %, écran de 1024 px). Non reproduit sur la machine de
+développement, ni à la taille d'ouverture de la machine GitHub (984 × 688). Deux mesures :
+
+- un risque réel de boucle trouvé pendant l'analyse est corrigé : le libellé du nouveau bouton
+  pouvait alterner entre une et deux lignes avec l'apparition de la barre de défilement de la
+  page Serato. Il ne revient sur une ligne qu'avec une marge plus large qu'une barre de
+  défilement (contrôles `serato_force_markers_no_flip_on_scrollbar_width` et
+  `serato_force_markers_one_line_when_wide`). Ce n'est pas la cause du blocage observé, la page
+  Serato n'étant pas construite au démarrage ;
+- le test effectue maintenant le premier affichage par passes bornées (contrôle
+  `startup_layout_settles`) : en cas de boucle de mise en page, il échoue en nommant les
+  éléments qui bougent au lieu de rester bloqué.
+
+CI suivante (6476187) entièrement réussie, 150 % compris. **Cause du blocage de ce31db9 non
+identifiée** : l'incident est intermittent ; s'il se reproduit, le nouveau contrôle en donnera
+la cause.
+
 ## 5. Limites
 
 - Le comportement de Serato DJ Pro (priorité de `Serato Markers_`) vient de la documentation
