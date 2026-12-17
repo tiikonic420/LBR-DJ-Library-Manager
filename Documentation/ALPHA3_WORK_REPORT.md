@@ -1,5 +1,5 @@
-# A3-004 r1 — IN_PROGRESS
+# A3-004 r2 — IN_PROGRESS
 
-- Directive `6ffae455b47e691ee7f793eac8fe179a94b4559a`, blob `07f452ec03bba6141023dc234a0372d0e37c4c15`.
-- HEAD inspecté `871a1408db0f6ea9338ab7007c6b848c8307fda0`. Base de la PR `ba1e5e4222f106aaedc1a6161251041ffc7c2993`.
-- [Rapport A3-003 r3](https://github.com/tiikonic420/LBR-DJ-Library-Manager/blob/871a1408db0f6ea9338ab7007c6b848c8307fda0/Documentation/ALPHA3_WORK_REPORT.md).
+- Directive `f1ebae527f371258f62ffabc6b73a41bb5fb1aa3`, blob `23f3896be4243360161daf3e613d74b0ec3d942c`.
+- HEAD inspecté `874f321483aa1c8681f6e025c1b032f7c0f899ce`. Base de la PR `ba1e5e4222f106aaedc1a6161251041ffc7c2993`.
+- [Réservation r1 interrompue sans livraison](https://github.com/tiikonic420/LBR-DJ-Library-Manager/commit/874f321483aa1c8681f6e025c1b032f7c0f899ce).
