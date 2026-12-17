@@ -35,3 +35,6 @@ PREVIEW_REAL_PASSED : 11 nœuds ciblés, 11 pistes actives préservées sur copi
 
 ## Alpha 3.3 Functional
 A3-004 r1 READY après approbation explicite du propriétaire. Objectif : livrer moteur de réparation transactionnel complet et synchronisation intégrée, uniquement après qualification technique ; validation réelle ultérieure obligatoire. A3-003 r3 conservée BLOCKED pour écriture. Alpha 4 suspendue.
+
+## Reprise Alpha 3.3 Functional — 17 décembre 2026
+A3-004 r1 interrompue après réservation, sans code fonctionnel nouveau. Reprise explicitement autorisée par le propriétaire, A3-004 r2 READY sur même branche et mêmes objectifs. En attente de réservation et qualification. Alpha 4 suspendue.

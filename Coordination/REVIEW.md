@@ -47,3 +47,6 @@ Simulation réelle réussie : code preview_ready, 11 pistes actives et 11 fichie
 
 ## Décision propriétaire — A3-004
 Le propriétaire valide explicitement le lancement de la mission Alpha 3.3 Functional : finaliser l'application transactionnelle, sauvegarde divergente vérifiée, reprise/rollback et intégration de l'import. A3-004 r1 READY, nouvelle mission distincte ; A3-003 r3 aperçu réel accepté, voie d'écriture BLOCKED. Développement et tests synthétiques uniquement, aucune autorisation de réparation réelle par agents ni de promotion. Alpha 4 suspendue. Aucun code ni fichier utilisateur publié par Lead.
+
+## Reprise autorisée — A3-004 r2, 17 décembre 2026
+Le propriétaire demande reprise après renouvellement déclaré du quota Work. R1 réservée au HEAD 874f321483aa1c8681f6e025c1b032f7c0f899ce, dernier run Work terminé no_update, aucun nouveau code depuis 871a1408db0f6ea9338ab7007c6b848c8307fda0 (diff rapport seul), CI réservation 49875242594 réussie. R1 interrompue sans livraison, nouvelle révision r2 READY autorisée pour continuation sur même branche, aucune répétition r1 ni concurrent. Quota déclaré par propriétaire, non vérifié indépendamment. Toutes les exigences de la mission sont maintenues. Alpha 4 suspendue.
