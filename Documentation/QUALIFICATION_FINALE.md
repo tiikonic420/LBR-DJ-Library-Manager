@@ -6,9 +6,10 @@
   (commit `6476187`, étiquette Git `performance3-rc2-validated`), y compris le transfert des
   Hot Cues vérifié dans Serato DJ Pro.
 - Gel des fonctionnalités : la version finale ne change que l'identité, l'état des modules,
-  un crédit de licence erroné et la documentation (liste exacte : `CHANGELOG_PERFORMANCE3.md`,
-  section 3.0.0). Aucun comportement validé n'est modifié : aucune nouvelle validation réelle
-  n'est donc requise.
+  un crédit de licence erroné, la documentation et une correction indispensable de mise en
+  page de l'accueil découverte pendant la qualification (§ 4 ; liste exacte :
+  `CHANGELOG_PERFORMANCE3.md`, section 3.0.0). Aucun moteur ni traitement de données n'est
+  modifié.
 - Toutes les données de test sont **fictives** et créées dans des dossiers temporaires.
   Aucune bibliothèque réelle n'est lue ni modifiée par la qualification.
 
@@ -21,7 +22,7 @@
 | Modules historiques (`modules/`) et fichiers épinglés | `git diff` ; suite `historical_invariants` (empreintes) | Identiques |
 | Sauvegardes, restauration, suppression (`backup_deletion.py`, `rekord_delete.py`, `rekord_recovery.py`) | `git diff` | Identiques |
 | Secrets, jetons, identifiants, chemins personnels dans les fichiers suivis | Recherche par motifs (jetons GitHub / AWS / clés privées, mots de passe, chemins `C:\Users\…`, adresse personnelle) | Aucun ; seuls résultats : adresses des auteurs dans une licence tierce, chemin fictif d'un script de capture |
-| Fichiers modifiés | `git diff --stat` | Identité (5 fichiers), tests d'identité, build, workflow, documentation |
+| Fichiers modifiés | `git diff --stat` | Identité (5 fichiers), mise en page de l'accueil (`dashboard.py`), tests, build, workflow, documentation |
 
 ## 3. Les 27 suites (aucune supprimée, désactivée ni affaiblie)
 
@@ -52,7 +53,31 @@ consommation mémoire sont mesurées séparément (`Tests/benchmark_rc1.py`,
 `Tests/benchmark_rekordsync.py`) ; résultats dans le rapport de livraison et les notes de
 version.
 
-## 4. Verrous conservés
+## 4. Correction indispensable découverte pendant la qualification
+
+Premier build local FINAL (06fbc03) refusé : `product_status` bloqué et `ui_integration_100`
+en échec (fenêtre de suppression mesurée hors de la zone simulée de 1024 × 600). La CI GitHub
+du même commit était verte. Second build (fda6247) refusé : `product_status` a cette fois
+détecté une boucle de mise en page de l'accueil à 980 px.
+
+- **Cause** : sur l'accueil, colonnes de grille qui grandissaient avec leur contenu et textes
+  repliés sur leur propre largeur. Vers 980 px, la mise en page ne se stabilisait jamais
+  (environ 20 redessins par seconde). Défaut **présent depuis la RC1** : reproduit sur le code
+  de la RC2 validée (3 démarrages sur 8), sur la FINAL avant correction (3 sur 6).
+  Intermittent, d'où les qualifications réussies précédentes.
+- **Correction** (`dashboard.py`, présentation seulement) : colonnes placées à leur largeur
+  exacte, texte des indicateurs replié à la largeur de sa colonne. Aucun moteur, aucune donnée.
+- **Tests** : 0 boucle sur 12 démarrages ; nouveau contrôle déterministe dans `product_status`
+  (largeurs exactes, indicateurs dans leur colonne, colonnes entièrement affichées), qui échoue
+  sur le code non corrigé. Les suites d'interface sont aussi près de deux fois plus rapides.
+- **Échec `ui_integration_100`** : non reproduit en 4 essais. Explication probable, non
+  démontrée : la boucle de l'accueil occupait l'interface pendant la mesure de la fenêtre. Le
+  test indique désormais la position exacte de la fenêtre si l'échec se reproduit.
+- **Validation réelle** : l'aspect de l'accueil doit rester identique ; un contrôle visuel
+  rapide de l'accueil (fenêtre large, puis réduite vers 1 000 px) est recommandé au Product
+  Owner.
+
+## 5. Verrous conservés
 
 - `Build/build_portable.ps1` refuse de produire le paquet si une suite échoue.
 - La CI GitHub exige exactement 27 suites réussies et les 7 tests audio.
@@ -60,7 +85,7 @@ version.
   `stable: true` que si le build a exécuté et réussi toutes les suites.
 - Audit des dépendances et des vulnérabilités connues en CI (`Build/audit_alpha_candidate.py`).
 
-## 5. Contrôles du paquet
+## 6. Contrôles du paquet
 
 Réalisés sur le paquet compilé localement et, séparément, sur l'artefact produit par GitHub :
 empreintes SHA-256 de chaque fichier (`SHA256_FICHIERS.txt`) et de l'archive, démarrage du
@@ -69,7 +94,7 @@ de développement, analyse Microsoft Defender du ZIP et de son contenu extrait. 
 chiffrés figurent dans le rapport de livraison et la Release GitHub (une archive ne peut pas
 contenir sa propre empreinte).
 
-## 6. Limites
+## 7. Limites
 
 - Qualification automatique sur données fictives ; la validation réelle est celle du
   Product Owner sur son environnement de test (RC2). Ce n'est pas une garantie universelle.

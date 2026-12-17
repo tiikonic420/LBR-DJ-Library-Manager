@@ -341,6 +341,22 @@ class HomePage(unittest.TestCase):
                 if not quiet:
                     looping.append((width, counts["n"], who[:6]))
             self.assertEqual(looping, [], "mise en page de l'accueil jamais stable à ces largeurs")
+            # FINAL (intermittent loop at about 980 px, present since RC1): the two columns have
+            # their exact share whatever they contain, the KPI tiles never request more than their
+            # column, and the placed columns are shown entirely (host as tall as the taller one).
+            import lbr_design as D
+            for width in (980, 1004, 1100, 1240, 1480):
+                app.geometry(f"{width}x740")
+                pump(1.0)
+                left, total = dash._split
+                shortcuts, side = dash._columns
+                self.assertEqual(total, dash.grid_host.winfo_width(), width)
+                self.assertEqual(shortcuts.winfo_width(), left - D.px(dash, 12), width)
+                self.assertEqual(side.winfo_width(), total - left, width)
+                self.assertGreaterEqual(dash.grid_host.winfo_height(),
+                                        max(c.winfo_reqheight() for c in dash._columns), width)
+                for key, tile in dash.kpis.items():
+                    self.assertLessEqual(tile.winfo_reqwidth(), tile.winfo_width(), (width, key))
         finally:
             app.hub.shutdown()
             app.destroy()

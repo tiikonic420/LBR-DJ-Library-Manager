@@ -155,12 +155,14 @@ class Dashboard(ttk.Frame):
         # grid the split also followed the requested width of the wrapped labels, which itself
         # follows the split: at some window widths the columns flipped by one pixel forever and
         # the window never became idle (GitHub CI hang). A fixed split cannot loop.
-        grid.columnconfigure(0, weight=0)
-        grid.columnconfigure(1, weight=0)
+        # FINAL: grid columns with a minimum size still grew with their content, and wrapped labels
+        # keep requesting the width they already had: around 980 px the left column kept 447 px
+        # instead of 411 and the right one flipped between widths forever (intermittent). The two
+        # columns are now placed at their exact width; only the height follows the content.
         grid.bind("<Configure>", self._split_columns, add="+")
         self.grid_host = grid
         shortcuts = D.card(grid, "Accès rapide", "Les espaces de travail, au même endroit.", pack=False)
-        shortcuts.grid(row=0, column=0, sticky="nsew", padx=(0, D.px(self, 12)))
+
         self.tiles = ttk.Frame(shortcuts, style="Card.TFrame")
         self.tiles.pack(fill="both", expand=True)
         self.module_tiles = {}
@@ -171,7 +173,7 @@ class Dashboard(ttk.Frame):
         D.toolbar(shortcuts, [("▶  Parcours guidé de préparation", lambda: app.show_page("Parcours"), "accent-green"),
                               ("Historique des tâches", lambda: app.show_page("Historique"))], pady=(D.px(self, 8), 0))
         side = ttk.Frame(grid, style="App.TFrame")
-        side.grid(row=0, column=1, sticky="nsew")
+        self._columns = (shortcuts, side)
         ops = D.card(side, "Dernières opérations", None)
         self.ops_host = ttk.Frame(ops, style="Card.TFrame")
         self.ops_host.pack(fill="x")
@@ -198,6 +200,12 @@ class Dashboard(ttk.Frame):
                                             style="Small.TLabel", justify="left"), margin=D.px(self, 12))
             detail.pack(anchor="w", fill="x")
             self.module_status[info["key"]] = info
+        # Content height changes (data, operations, wrapping) reach the placed columns' host.
+        for column in self._columns:
+            for child in column.winfo_children():
+                child.bind("<Configure>", self._queue_height, add="+")
+        for tile in self.module_tiles.values():
+            tile.bind("<Configure>", self._queue_height, add="+")
         D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. "
                  "Hot Cues / Saved Loops WAV sont ignorés. Le transfert de leurs marqueurs n'est pas pris en charge ; "
                  "chaque fichier concerné est signalé dans le rapport.", "warn")
@@ -240,8 +248,25 @@ class Dashboard(ttk.Frame):
         if getattr(self, "_split", None) == (left, event.width):
             return
         self._split = (left, event.width)
-        self.grid_host.columnconfigure(0, minsize=left)
-        self.grid_host.columnconfigure(1, minsize=event.width - left)
+        shortcuts, side = self._columns
+        # Exact widths (place): what the columns contain can never widen them.
+        shortcuts.place(x=0, y=0, width=max(1, left - D.px(self, 12)), relheight=1.0)
+        side.place(x=left, y=0, width=max(1, event.width - left), relheight=1.0)
+        self._queue_height()
+
+    def _queue_height(self, event=None):
+        # Placed columns do not size their host: its height follows the taller column. Heights
+        # never change a width here (the page scrollbar is always shown), so this cannot loop.
+        if not getattr(self, "_height_job", None):
+            self._height_job = self.after_idle(self._fit_height)
+
+    def _fit_height(self):
+        self._height_job = None
+        if not self.winfo_exists():
+            return
+        height = max(1, *(column.winfo_reqheight() for column in self._columns))
+        if self.grid_host.winfo_reqheight() != height:
+            self.grid_host.configure(height=height)
 
     @staticmethod
     def _equal_columns(host, count, cols, width):
@@ -257,6 +282,20 @@ class Dashboard(ttk.Frame):
     def _layout_kpis(self, event):
         cols = 6 if event.width >= D.px(self, 1150) else 3 if event.width >= D.px(self, 560) else 2
         self._equal_columns(self.kpi_host, 6, cols, event.width)
+        # FINAL: the hint of each tile wraps at a width computed from its column only. Wrapping at
+        # its own width (wrap_label) let a tile request more than its column at some window widths
+        # (about 980 px): the column grew, the hint re-wrapped, and the home page never became idle.
+        sizes = self.kpi_host._lbr_columns
+        gap, pad = D.px(self, 10), D.px(self, 14)
+        for n, tile in enumerate(self.kpis.values()):
+            col = n % cols
+            inner = sizes[col] - (gap if col < cols - 1 else 0) - 2 * pad
+            wrap = max(D.px(self, 60), inner)
+            if not getattr(tile.hint, "_lbr_fixed_wrap", False):
+                tile.hint.unbind("<Configure>")            # drop the self-following reflow
+                tile.hint._lbr_fixed_wrap = True
+            if str(tile.hint.cget("wraplength")) != str(wrap):
+                tile.hint.configure(wraplength=wrap)
         if cols == self._kpi_cols:
             return
         self._kpi_cols = cols

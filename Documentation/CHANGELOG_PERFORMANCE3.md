@@ -24,7 +24,14 @@ fonctionnalité, aucun changement de moteur ni de dépendance** par rapport à l
   test validé).
 
 ### Corrections
-- Crédit de rbsync corrigé dans *À propos* et le diagnostic : licence **MIT** (le texte
+- **Accueil : boucle de mise en page intermittente** (présente depuis la RC1, découverte pendant
+  la qualification finale). Vers 980 px de large, dans environ 2 démarrages sur 5, les tuiles
+  d'indicateurs et la colonne « État des modules » changeaient de largeur sans fin
+  (redessin permanent, processeur occupé). Cause : des colonnes de grille qui grandissaient
+  avec leur contenu, et des textes repliés sur leur propre largeur. Correction : les deux
+  colonnes de l'accueil sont placées à leur largeur exacte (3/5 – 2/5) et le texte des
+  indicateurs se replie à la largeur de sa colonne. Aspect inchangé. Mesure : 0 boucle sur
+  12 démarrages contre 3 sur 6 avant ; test déterministe ajouté (échoue sans la correction).- Crédit de rbsync corrigé dans *À propos* et le diagnostic : licence **MIT** (le texte
   livré dans `Licences/rbsync-MIT.txt`), et non GPL comme indiqué par erreur depuis la RC1.
 
 ### Documentation

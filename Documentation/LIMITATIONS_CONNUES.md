@@ -46,9 +46,10 @@
 - Échelles Windows qualifiées : 100, 125, 150 et 200 %. Sur un petit écran à grande
   échelle, certains libellés longs passent sur deux lignes.
 - Le premier affichage de la fenêtre a connu, pendant la qualification RC2, un blocage
-  isolé sur une machine d'intégration GitHub (échelle 150 %), non reproduit depuis ; le test
-  de démarrage le détecte et en nomme la cause s'il se reproduit (voir
-  `QUALIFICATION_RC2.md`).
+  isolé sur une machine d'intégration GitHub (échelle 150 %). Une boucle de mise en page
+  intermittente de l'accueil, présente depuis la RC1, a ensuite été trouvée et corrigée en
+  version finale ; elle en est l'explication probable, sans preuve formelle (voir
+  `QUALIFICATION_RC2.md` et `QUALIFICATION_FINALE.md`).
 
 ## Historique
 
