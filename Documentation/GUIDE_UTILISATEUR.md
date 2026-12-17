@@ -1,5 +1,55 @@
 # Guide des nouvelles fonctions
 
+## PERFORMANCE 3.0 Beta 2 — interface intégrée
+
+> Version Beta : à essayer sur le PC de test, jamais directement sur la bibliothèque professionnelle.
+
+**Se repérer.** La barre latérale regroupe les neuf espaces : *Accueil*; les modules
+*Tag Studio*, *MusicGenre*, *RekordSync*, *Rekordbox → Serato*; la *Bibliothèque
+intelligente*, *Sauvegardes et récupération*, *Historique des tâches*; enfin
+*Paramètres*. Chaque espace a sa couleur. Une page garde son état quand on en change.
+Les boutons *Clair* et *Sombre* en haut à droite changent le thème partout, fenêtres
+ouvertes comprises.
+
+**Accueil.** Les indicateurs sont réels : morceaux indexés (Bibliothèque), playlists du
+XML Rekordbox indiqué dans Paramètres, fichiers manquants et doublons (dernières
+analyses), dernière sauvegarde, compatibilité Rekordbox (dernier test RekordSync). Un
+indicateur indisponible l'écrit (« Non indexé », « À analyser », « Non testée ») et dit
+où l'obtenir. Les tuiles d'accès rapide ouvrent chaque module.
+
+**Fenêtres.** Confirmations, avertissements, erreurs et aperçus ont tous le même aspect :
+l'icône et la couleur indiquent le type de message, les boutons de validation restent
+visibles sans agrandir la fenêtre, *Échap* ferme. Un aperçu avant écriture présente
+l'avant et l'après, plus les éléments ignorés, et n'écrit rien sans *Confirmer*.
+
+**Bibliothèque intelligente.** Remplace la fenêtre *Bibliothèque et sécurité*.
+Commencer par *Dossiers et index* : autoriser un dossier, puis *Indexer* (lecture seule).
+Les autres onglets : *Vue d'ensemble*, *Recherche* (filtres BPM, tonalité, genre, année,
+500 résultats par page), *Doublons*, *Fichiers manquants* (avec réparation d'un export
+XML après aperçu), *Qualité audio*, *Playlists intelligentes* (jusqu'à 8 règles, export
+M3U8), *Tags par lots* (sur la sélection de la Recherche, avec aperçu). Aucun fichier
+musical n'est jamais supprimé.
+
+**Sauvegardes et récupération.** Toutes les sauvegardes des modules au même endroit.
+L'état de chacune est affiché : *Valide* (empreintes recalculées et conformes), *Non
+vérifiée* (contrôle rapide seulement), *Corrompue / incomplète* (restauration refusée),
+*Opération interrompue*, *État divergent* (copie d'une bibliothèque non vérifiée,
+restauration par un parcours dédié), *Copie simple* (crates Serato). *Vérifier
+l'intégrité* recalcule les SHA-256. *Restaurer…* demande toujours une confirmation
+explicite.
+
+**Historique des tâches.** Chaque opération avec son module, son état, sa durée et son
+détail ; filtres, recherche et export JSON.
+
+**Rekordbox → Serato.** Avant d'écrire, l'aperçu liste ce qui ne sera pas transféré
+(memory cues, boucles en trop, marqueurs des WAV…). Les marqueurs Serato que Rekordbox ne
+définit pas sont conservés. Détails et parcours de vérification dans Serato DJ Pro :
+VALIDATION_SERATO.md.
+
+**Affichage.** L'application suit l'échelle Windows (100 à 200 %) et s'adapte aux petits
+écrans et aux écrans secondaires. *Paramètres → Apparence et affichage* indique
+l'échelle détectée.
+
 ## PERFORMANCE 3.0 — RekordSync 6
 
 > Version Beta : à essayer sur le PC de test, avec une sauvegarde native Rekordbox, avant tout usage sur la bibliothèque professionnelle.
@@ -42,7 +92,7 @@ Ce que RekordSync ne fait jamais : réimporter un morceau déjà présent, modif
 
 ## V4.1 — sécurité
 
-Le bouton Bibliothèque et sécurité donne accès aux sauvegardes, aux tâches et au diagnostic. Les points d'écriture des moteurs sont entourés de protections communes ; leurs encodeurs musicaux restent ceux de la version de référence.
+Depuis la Beta 2, les sauvegardes se trouvent dans *Sauvegardes et récupération*, les tâches dans *Historique des tâches* et les outils de bibliothèque dans *Bibliothèque intelligente*. Les points d'écriture des moteurs sont entourés de protections communes ; leurs encodeurs musicaux restent ceux de la version de référence.
 
 **Sauvegardes.** Le dossier est choisi dans Dossiers. Chaque opération protégée conserve les originaux et un manifeste SHA-256. Dans Sauvegardes, actualiser la liste, sélectionner une sauvegarde, vérifier son intégrité puis sélectionner les fichiers à restaurer. Un conflit avec un fichier changé après l'opération bloque la restauration. Une copie de sécurité de l'état courant est préparée avant remplacement. Les remplacements se font fichier par fichier, sans suppression préalable du fichier courant.
 
@@ -62,7 +112,7 @@ L'annulation est coopérative. Elle attend un point sûr et ne tue pas une écri
 
 Autoriser les dossiers, lancer Indexer, puis utiliser Recherche. L'index SQLite est indépendant de Rekordbox et Serato. Les fichiers inchangés selon taille/date ne sont pas relus ; les références disparues restent disponibles pour la recherche de chemins manquants. Refaire une indexation après des changements externes.
 
-La recherche porte sur artiste, titre, album, genre, année et chemin ; les filtres BPM et tonalité sont disponibles. Les résultats sont paginés par 100 titres.
+La recherche porte sur artiste, titre, album, genre, année et chemin ; les filtres BPM et tonalité sont disponibles. Les résultats sont paginés par 500 titres (Beta 2).
 
 **Doublons.** Les doublons exacts utilisent le SHA-256, calculé sur les groupes de même taille. Les rapprochements probables utilisent artiste/titre normalisés et une durée à ±2 secondes. Ils restent des propositions. Aucune suppression n'est exécutée. Aucune empreinte acoustique n'est ajoutée à ce stade.
 
@@ -72,7 +122,7 @@ La recherche porte sur artiste, titre, album, genre, année et chemin ; les filt
 
 ## V5.0 — préparation DJ
 
-**Playlists.** Choisir ET/OU (AND/OR), jusqu'à trois conditions dans l'éditeur, puis prévisualiser. Les règles peuvent être enregistrées/rechargées. Le moteur accepte aussi des groupes imbriqués via son API ; l'éditeur affiche ces fichiers pour revue sans les simplifier silencieusement. L'export contrôlé crée ou actualise une M3U8 avec sauvegarde de la destination existante. Il n'actualise pas automatiquement les playlists d'un logiciel DJ.
+**Playlists.** Choisir ET/OU (AND/OR), jusqu'à huit conditions dans l'éditeur (Beta 2), puis prévisualiser. Les règles peuvent être enregistrées/rechargées. Le moteur accepte aussi des groupes imbriqués via son API ; l'éditeur affiche ces fichiers pour revue sans les simplifier silencieusement. L'export contrôlé crée ou actualise une M3U8 avec sauvegarde de la destination existante. Il n'actualise pas automatiquement les playlists d'un logiciel DJ.
 
 **Tags par lots.** Sélectionner plusieurs titres dans Recherche. Choisir le champ et une action : valeur, remplacement, expression régulière, normalisation NFKC/espaces ou extraction depuis le nom. Préparer l'aperçu, puis l'appliquer explicitement. Le SHA-256 initial doit encore correspondre. Les expressions régulières s'exécutent dans un processus limité à deux secondes par transformation. Enregistrer/recharger un modèle évite de reconfigurer les champs. Pour les pochettes, utiliser la sélection multiple dans Tag Studio ; les écritures passent aussi par les sauvegardes communes.
 

@@ -80,11 +80,20 @@ def buttons_visible(win):
 
 
 def answer_next(label, then=None):
-    """Click the dialog button ``label`` as soon as the modal appears."""
+    """Click the dialog button ``label`` once the modal is shown with a settled geometry
+    (same position and size on three consecutive polls), as a user would see it."""
+    seen = {"geometry": None, "stable": 0}
+
     def poll():
         for win in toplevels():
             for b in buttons(win):
                 if b.winfo_ismapped() and str(b.cget("text")) == label:
+                    geometry = (win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height())
+                    seen["stable"] = seen["stable"] + 1 if geometry == seen["geometry"] else 0
+                    seen["geometry"] = geometry
+                    if seen["stable"] < 3:
+                        app.after(20, poll)
+                        return
                     if then:
                         then(win)
                     b.invoke()

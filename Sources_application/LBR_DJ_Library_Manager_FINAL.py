@@ -169,6 +169,7 @@ class LBRManager(core.LBRManager):
                 module=importlib.import_module(ENGINES[key][0])
                 self.prepare_module(key,module)
                 app=module.App(body);app.pack(fill='both',expand=True);self.apps[key]=app
+                import module_skin;module_skin.polish(self,key,app)
                 if key=='TagStudio':
                     from presentation_cache import cache_pending_foreground
                     cache_pending_foreground(app.tree,self.hub)
@@ -333,7 +334,7 @@ class LBRManager(core.LBRManager):
     def color_native(self,root):
         c=self.colors
         if isinstance(root,tk.Text):root.configure(bg=c['input'],fg=c['text'],insertbackground=c['text'],selectbackground=c['select'],selectforeground='white')
-        elif isinstance(root,(tk.Frame,tk.Canvas)):root.configure(bg=c['bg'])
+        elif isinstance(root,(tk.Frame,tk.Canvas)):root.configure(bg=c[getattr(root,'_lbr_bg','bg')])
         for child in root.winfo_children():self.color_native(child)
     def theme_scope(self,root):
         # Local style changes avoid Tk's global ThemeChanged font/layout invalidation.
@@ -363,7 +364,8 @@ class LBRManager(core.LBRManager):
             if w.cget('background')!=c['input']:
                 w.configure(bg=c['input'],fg=c['text'],insertbackground=c['text'],selectbackground=c['select'],selectforeground='white')
         elif isinstance(w,(tk.Frame,tk.Canvas,tk.Toplevel)):
-            if w.cget('background')!=c['bg']:w.configure(bg=c['bg'])
+            color=c[getattr(w,'_lbr_bg','bg')]
+            if w.cget('background')!=color:w.configure(bg=color)
         w._lbr_theme_stamp=(self.mode,getattr(w,'_lbr_base_style',None))
     def on_widget_map(self,event):
         # Also covers engine preview windows and widgets created after startup.

@@ -1,5 +1,85 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0 Beta 2 — Full Integration & UI/UX — 2026-12-17 (branche `feature/claude-performance-final`)
+
+Statut : **Beta**, non stable. Tests automatiques sur données fictives ; validation réelle
+(interfaces, Rekordbox, Serato DJ Pro) à faire par le Product Owner. Référence
+fonctionnelle et point de restauration : tag `performance3-beta1-reference` (Beta 1).
+
+### Moteur RekordSync
+- **Inchangé** : `rekord_engine.py`, `rekordsync_v5_0_6.py` et `rbsync_entry.py` sont
+  identiques à la Beta 1 validée (vérifié par `git diff` sur le tag de référence).
+- Le correctif Hot Cues engagé après la Beta 1 a été **annulé** (revert 2fe84d5) : un
+  nouveau morceau n'a pas de Hot Cues, ce n'était pas une anomalie.
+- Interface : restauration des sauvegardes déplacée dans le centre de sauvegardes (mêmes
+  confirmations, même parcours dédié aux états divergents) ; résultat du test de
+  compatibilité mémorisé pour l'accueil.
+
+### Direction artistique et Design System
+- Nouveau `lbr_design.py` : palettes claire et sombre, typographie, espacements, couleur
+  d'accent par espace, styles ttk, composants (cartes, boutons, pastilles, notifications,
+  indicateurs, tableaux, sélecteurs, zones défilantes). Voir `DESIGN_SYSTEM.md`.
+- Cases à cocher et boutons radio dessinés, nets à toutes les échelles ; nouvelles
+  icônes (tag, bibliothèque, bouclier, historique, information, erreur…).
+- Prise en compte du DPI Windows (100, 125, 150, 200 %) et des écrans multiples.
+
+### Fenêtres et dialogues
+- Toutes les boîtes de message et de saisie des modules (environ 130 appels) passent par
+  les dialogues LBR : icône et couleur selon le rôle (information, succès, question,
+  avertissement, erreur), mêmes valeurs de retour.
+- Fenêtres secondaires (`LBRWindow`, aperçu avant/après, rapport) : boutons de
+  validation toujours visibles, taille limitée à l'écran, contenu défilant, thème suivi
+  même pendant qu'elles sont ouvertes.
+
+### Navigation et accueil
+- Barre latérale par groupes : Accueil, Tag Studio, MusicGenre, RekordSync,
+  Rekordbox → Serato, Bibliothèque intelligente, Sauvegardes et récupération,
+  Historique des tâches, Paramètres. Pages conservées entre deux visites.
+- Tableau de bord : morceaux indexés, playlists du XML Rekordbox, fichiers manquants,
+  doublons, dernière sauvegarde, compatibilité Rekordbox, dernières opérations, état des
+  modules, accès rapide. Données réelles lues en arrière-plan après le démarrage ; une
+  donnée indisponible le dit et indique comment l'obtenir.
+
+### Espaces intégrés (remplacent la fenêtre « Bibliothèque et sécurité »)
+- **Bibliothèque intelligente** : vue d'ensemble (statistiques, formats, genres),
+  recherche filtrée paginée, doublons, fichiers manquants avec réparation XML
+  prévisualisée, qualité audio, playlists intelligentes et export M3U8, tags par lots
+  avec aperçu, dossiers autorisés.
+- **Sauvegardes et récupération** : toutes les sauvegardes (RekordSync, modules, crates
+  Serato) avec module, date, type, taille, intégrité, version du logiciel, opération
+  associée ; distinction valide / non vérifiée / corrompue / interrompue / divergente ;
+  vérification SHA-256 ; restauration uniquement après confirmation explicite, parcours
+  dédié pour les états divergents.
+- **Historique des tâches** : filtres par module, état et texte, détail, export JSON.
+
+### Modules
+- Tag Studio, MusicGenre, RekordSync, Rekordbox → Serato : alignés sur le Design System
+  par `module_skin.py`, sans modification de leur code (invariants conservés).
+- **Rekordbox → Serato — marqueurs** : fusion par emplacement. Les cues et boucles
+  définis dans Rekordbox remplacent ceux du même emplacement ; les autres emplacements
+  Serato, la couleur du morceau (COLOR), le verrou BPM (BPMLOCK) et les Flips sont
+  conservés (auparavant perdus en MP3/AIFF). Bloc Serato illisible : fichier laissé
+  intact. Aperçu : liste de ce qui n'est pas transféré (memory cues, memory loops en
+  trop, fade/chargement, WAV). Journal : bilan des marqueurs. Parcours de validation :
+  `VALIDATION_SERATO.md`.
+
+### Bibliothèque et performance
+- Indexation : les tailles et dates connues sont chargées en une requête au lieu d'une
+  connexion par fichier.
+- Tableaux de 50 000 lignes chargés par lots sans figer l'interface.
+- Mesures comparées à la Beta 1 : `PERFORMANCE_BETA2.md`.
+
+### Tests
+- Nouveaux : `test_ui_integration.py` (dialogues, fenêtres sur petit écran et écran
+  secondaire, tous les espaces dans les deux thèmes, à 100/125/150/200 %),
+  `test_serato_markers.py` (fusion, conservation, refus, rapport de transfert),
+  `benchmark_beta2.py`.
+- Adaptés aux espaces intégrés, sans retrait de contrôle : `test_workspace_gui.py`
+  (exécuté à 100/150/200 % au lieu des anciens niveaux 41/45/50),
+  `test_optional_drop.py` (test 02), `Performance2/test_p2.py` (le tableau de bord rejoint
+  les fichiers de présentation ; son avertissement WAV reste vérifié mot pour mot).
+- 24 suites locales et en CI.
+
 ## 3.0 Beta 1 — 2026-12-17 (branche `feature/claude-performance-final`)
 
 Statut : **Beta**. Tests automatiques sur bibliothèques fictives validés ; validation réelle (Rekordbox 7.3.0.0379, clé USB, Serato) à faire par le Product Owner sur le PC de test.

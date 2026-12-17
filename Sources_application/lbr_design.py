@@ -133,6 +133,7 @@ def apply_styles(app, c):
         ("H2.TLabel", "card", "text", f["heading"]), ("Body.TLabel", "card", "text", f["body"]),
         ("Small.TLabel", "card", "muted", f["small"]), ("Caption.TLabel", "card", "subtle", f["caption"]),
         ("AppCaption.TLabel", "bg", "subtle", f["caption"]), ("AppBody.TLabel", "bg", "muted", f["body"]),
+        ("AppSection.TLabel", "bg", "text", (f["heading"][0], TYPE["body"][0] + 1) + f["heading"][2:]),
         ("NavCaption.TLabel", "side", "subtle", f["caption"]), ("SideVersion.TLabel", "side", "muted", f["small"]),
         ("KPI.TLabel", "card", "text", f["kpi"]), ("KPIHint.TLabel", "card", "subtle", f["small"]),
         ("Mono.TLabel", "card", "muted", f["mono"]), ("InsetBody.TLabel", "input", "text", f["body"]),

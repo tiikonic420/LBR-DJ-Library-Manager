@@ -170,7 +170,22 @@ def install(key, module, workspace):
             return original_apply(controller, *args, **kwargs)
         module.App.apply_all = guarded_apply
     elif key == 'Serato':
-        original = module.inject_serato_markers
+        # Beta 2: slot-level merge keeps Serato data the transfer does not concern
+        # (COLOR, BPMLOCK, FLIP, cues/loops in slots Rekordbox does not define).
+        import serato_markers
+        run = {'collector': None}
+        original = serato_markers.preserving_injector(module, lambda: run['collector'])
+        write_hotcues = module.App.write_hotcues
+        @functools.wraps(write_hotcues)
+        def reported_write(controller, items, *args, **kwargs):
+            run['collector'] = serato_markers.Collector()
+            try:
+                return write_hotcues(controller, items, *args, **kwargs)
+            finally:
+                collector, run['collector'] = run['collector'], None
+                if collector.files:
+                    controller.write_log('\n=== BILAN DES MARQUEURS ===\n' + collector.summary())
+        module.App.write_hotcues = reported_write
         @functools.wraps(original)
         def inject(path, *args, **kwargs):
             workspace.checkpoint()
@@ -243,7 +258,16 @@ def install(key, module, workspace):
                         if Path(path).suffix.lower() not in ('.mp3', '.aif', '.aiff', '.flac'):
                             skipped.append({'path': path, 'reason': 'Marqueurs non pris en charge ; WAV compatible avec les crates'})
                         else:
-                            changes.append({'path': path, 'after': marker, 'before': 'Marqueurs existants sauvegardés avant transfert'})
+                            changes.append({'path': path, 'after': marker, 'before': 'Marqueurs existants sauvegardés avant transfert ; emplacements non définis dans Rekordbox, couleur et BPM lock Serato conservés'})
+            # Say plainly what cannot be transferred (memory cues, extra memory loops, fades).
+            import serato_markers
+            try:
+                tracks = [t for playlist in controller.selected_playlists() for t in playlist.tracks]
+                report = serato_markers.transfer_report(controller.xml_path.get(), tracks)
+                skipped += [item for item in report['not_transferred']
+                            if Path(item['path']).suffix.lower() in serato_markers.SUPPORTED]
+            except Exception as exc:
+                skipped.append({'path': controller.xml_path.get(), 'reason': f'Rapport de transfert indisponible : {exc}'})
             return {'module': key, 'changes': changes, 'skipped': skipped}
         for name in ('sync_changes', 'force_rewrite', 'run_sync'):
             fn = getattr(module.App, name)
