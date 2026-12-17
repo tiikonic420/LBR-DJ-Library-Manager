@@ -364,5 +364,268 @@ class Beta3Audit(Base):
         self.assertTrue(any("seront proposés de nouveau" in line for line in self.logs))
 
 
+# ----------------------------------------------------------------------------- RC2
+# Independent reference, written from the public format documentation (serato-tags by Holzhaus,
+# docs/serato_markers_.md and docs/serato_markers2.md) and from Mixxx's emulation of Serato DJ
+# (src/track/serato/tags.cpp, getCueInfos). It shares no code with LBR's encoder/decoder, so an
+# error in LBR's encoding cannot be reproduced and hidden by its own decoder.
+# It is still a reconstruction of Serato's behaviour, not Serato DJ Pro itself.
+
+# "Serato Markers_" example published in serato-tags (5 hot cues set, 9 loops unset, colour #FFFFFF).
+DOC_LEGACY = bytes.fromhex(
+    "0205" "0000000e"
+    "00" "00000000" "7f" "7f7f7f7f" "007f7f7f7f7f" "06300000" "01" "00"
+    "00" "000d2a58" "7f" "7f7f7f7f" "007f7f7f7f7f" "06321000" "01" "00"
+    "00" "00035464" "7f" "7f7f7f7f" "007f7f7f7f7f" "0000014c" "01" "00"
+    "00" "0000006c" "7f" "7f7f7f7f" "007f7f7f7f7f" "06331800" "01" "00"
+    "00" "00000777" "7f" "7f7f7f7f" "007f7f7f7f7f" "00031800" "01" "00"
+    + ("7f7f7f7f7f7f7f7f7f7f" "007f7f7f7f7f" "00000000" "03" "00") * 9
+    + "077f7f7f")
+
+
+def ref_u32_7bit(b):
+    """serato32 → int, from the documentation's bit layout (one null bit after every 7 bits)."""
+    return ((b[0] & 0x7F) << 21) | ((b[1] & 0x7F) << 14) | ((b[2] & 0x7F) << 7) | (b[3] & 0x7F)
+
+
+def ref_view(path):
+    """Hot cues as Mixxx's Serato emulation computes them: Markers2 first, then Markers_ overrides;
+    a hot cue 0-4 unset in Markers_ is ignored. Returns {slot: (ms, (r, g, b))}."""
+    tags = ID3(str(path))
+    cues = {}
+    m2 = [f.data for f in tags.getall("GEOB") if f.desc == "Serato Markers2"]
+    if m2:
+        assert m2[0][:2] == b"\x01\x01"
+        text = m2[0][2:].split(b"\x00", 1)[0].replace(b"\n", b"")
+        text += b"A==" if len(text) % 4 == 1 else b"=" * (-len(text) % 4)
+        raw = base64.b64decode(text)
+        assert raw[:2] == b"\x01\x01"
+        pos = 2
+        while raw[pos] != 0:
+            end = raw.index(b"\x00", pos)
+            name, size = raw[pos:end], struct.unpack(">I", raw[end + 1:end + 5])[0]
+            body = raw[end + 5:end + 5 + size]
+            if name == b"CUE":
+                cues[body[1]] = (struct.unpack(">I", body[2:6])[0], tuple(body[7:10]))
+            pos = end + 5 + size
+    legacy = [f.data for f in tags.getall("GEOB") if f.desc == "Serato Markers_"]
+    if legacy:
+        data = legacy[0]
+        assert data[:2] == b"\x02\x05" and struct.unpack(">I", data[2:6])[0] == 14
+        entries = [data[6 + 22 * i:28 + 22 * i] for i in range(14)]
+        for i, e in enumerate(entries):
+            assert e[10:16] == b"\x00\x7f\x7f\x7f\x7f\x7f" and len(e) == 22
+            assert e[20] == (1 if i < 5 else 3) or e[0] == 0x7F
+        assert len(data) == 6 + 14 * 22 + 4
+        if any(e[0] != 0x7F for e in entries):
+            for i in range(5):
+                e = entries[i]
+                if e[0] == 0x7F:
+                    cues.pop(i, None)
+                else:
+                    c = ref_u32_7bit(e[16:20])
+                    cues[i] = (ref_u32_7bit(e[1:5]), ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF))
+    return cues
+
+
+class RC2SeratoCompatibility(Base):
+    """RC2: real anomaly « 6 Hot Cues écrits, 2 affichés dans Serato DJ Pro »."""
+
+    SIX = [dict(index=i, seconds=s, rgb=c, name=n) for i, s, c, n in (
+        (0, 1.5, (204, 0, 0), "A"), (1, 32.25, (204, 136, 0), "B"), (2, 60.0, (0, 0, 204), "C"),
+        (3, 95.512, (204, 204, 0), "D"), (4, 128.0, (0, 204, 0), "E"), (5, 241.333, (204, 0, 204), "F"))]
+
+    def serato_file(self, legacy=DOC_LEGACY):
+        """MP3 already analysed by Serato DJ Pro: legacy Markers_ block present (documented bytes)."""
+        path = self.mp3(None)
+        tags = ID3(str(path))
+        tags.add(GEOB(encoding=0, mime="application/octet-stream", desc="Serato Markers_", data=legacy))
+        tags.save(str(path), v2_version=4)
+        return path
+
+    def expected(self):
+        return {c["index"]: (round(c["seconds"] * 1000), c["rgb"]) for c in self.SIX}
+
+    def test_documented_serato32_values(self):
+        self.assertEqual(SM.serato32_encode(0x0000CC), bytes.fromhex("0000014c"))
+        self.assertEqual(SM.serato32_encode(0xCC8800), bytes.fromhex("06321000"))
+        self.assertEqual(SM.serato32_decode(bytes.fromhex("000d2a58")), 218456)   # 3 min 38.456 s
+        _, entries, footer, trailing = SM.parse_legacy(DOC_LEGACY)
+        self.assertEqual(SM.legacy_entry_info(entries[1]), {"start_ms": 218456, "end_ms": None, "rgb": (0xCC, 0x88, 0x00)})
+        self.assertIsNone(SM.legacy_entry_info(entries[5]))
+        self.assertEqual((footer, trailing), (bytes.fromhex("077f7f7f"), b""))
+        # LBR's own entries have the documented byte layout.
+        self.assertEqual(SM.legacy_cue_entry(218456, (0xCC, 0x88, 0x00)), entries[1])
+        self.assertEqual(SM.legacy_unset(False), entries[5])
+
+    def test_root_cause_rc1_wrote_markers2_only(self):
+        """Reproduction: with the RC1 writer, Serato keeps the old Markers_ values for pads A-E."""
+        path = self.serato_file()
+        self.mod.inject_markers2_mp3(str(path), self.SIX, [])          # RC1 path (Markers2 only)
+        seen = ref_view(path)
+        wrong = {k for k, v in self.expected().items() if seen.get(k) != v}
+        self.assertEqual(wrong, {0, 1, 2, 3, 4})                        # only pad F is right
+        # The 5 hot cues Serato shows on pads A-E are those of the old Markers_ block.
+        self.assertEqual(seen[1], (218456, (0xCC, 0x88, 0x00)))
+
+    def test_root_cause_variant_unset_pads_are_hidden(self):
+        """Old Markers_ with only pads A and B set: pads C-E written by RC1 are hidden by Serato."""
+        _, entries, footer, _ = SM.parse_legacy(DOC_LEGACY)
+        legacy = DOC_LEGACY[:6] + entries[0] + entries[1] + SM.legacy_unset(True) * 3 + b"".join(entries[5:]) + footer
+        path = self.serato_file(legacy)
+        self.mod.inject_markers2_mp3(str(path), self.SIX, [])
+        self.assertEqual(sorted(ref_view(path)), [0, 1, 5])             # 3 pads, 2 of them at old positions
+        path2 = self.serato_file(legacy)
+        SM.write_mp3(self.mod, str(path2), self.SIX, [])
+        self.assertEqual(ref_view(path2), self.expected())              # RC2: the 6 hot cues
+
+    def test_rc2_writes_both_blocks_and_serato_reference_sees_six_cues(self):
+        path = self.serato_file()
+        report = SM.write_mp3(self.mod, str(path), self.SIX, [])
+        self.assertEqual(report["legacy"], "mis à jour")
+        self.assertEqual(ref_view(path), self.expected())
+        legacy = [f.data for f in ID3(str(path)).getall("GEOB") if f.desc == "Serato Markers_"][0]
+        self.assertEqual(legacy[-4:], bytes.fromhex("077f7f7f"))         # track colour kept
+        self.assertEqual(legacy[6 + 5 * 22:-4], DOC_LEGACY[6 + 5 * 22:-4])  # 9 loop entries untouched
+        self.assertEqual(SM.compare(str(path), self.SIX, [])["bad"], [])
+
+    def test_file_without_markers_block_is_not_given_one(self):
+        path = self.mp3(None)
+        report = SM.write_mp3(self.mod, str(path), self.SIX, [])
+        self.assertEqual(report["legacy"], "absent")
+        self.assertFalse([f for f in ID3(str(path)).getall("GEOB") if f.desc == "Serato Markers_"])
+        self.assertEqual(ref_view(path), self.expected())
+
+    def test_unreadable_markers_block_is_refused_untouched(self):
+        path = self.serato_file(b"\x02\x05\x00\x00\x00\x0e" + bytes(20))
+        before = path.read_bytes()
+        with self.assertRaises(SM.MarkersError):
+            SM.write_mp3(self.mod, str(path), self.SIX, [])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_aiff_markers_block_is_updated_too(self):
+        path = self.dir / "fictif.aiff"
+        path.write_bytes(aiff_bytes())
+        audio = AIFF(str(path))
+        audio.add_tags()
+        audio.tags.add(GEOB(encoding=0, mime="application/octet-stream", desc="Serato Markers_", data=DOC_LEGACY))
+        audio.save()
+        SM.write_aiff(self.mod, str(path), self.SIX, [])
+        self.assertEqual(SM.compare(str(path), self.SIX, [])["bad"], [])
+
+    # ---- verification after writing, change detection, honest figures, forced transfer
+    def workspace(self):
+        workspace = SimpleNamespace(store=BackupStore(self.dir / "backups"), checkpoint=lambda: None,
+                                    pending_snapshots=[], plans=[])
+        workspace.confirm_plan = lambda plan: workspace.plans.append(plan) or True
+        workspace.app = SimpleNamespace(hub=SimpleNamespace(ui=lambda fn, *a, **kw: fn(*a, **kw)))
+        return workspace
+
+    def controller(self, path, marks):
+        test, xml = self, Beta3Audit.xml(self, path, marks)
+        self.logs, self.infos, self.history = [], [], []
+        self.mod.messagebox = SimpleNamespace(showinfo=lambda t, m=None, **k: self.infos.append((t, m)),
+                                              showwarning=lambda *a, **k: None, showerror=lambda *a, **k: None,
+                                              askyesno=lambda *a, **k: True)
+        playlist = SimpleNamespace(tracks=[str(path)], display_path="Fictive")
+
+        class Ctl:
+            xml_path = SimpleNamespace(get=lambda: str(xml))
+            serato_path = SimpleNamespace(get=lambda: str(test.dir / "_Serato_"))
+            status = SimpleNamespace(set=lambda v: None)
+            checked, item_to_node = set(), {}
+
+            def selected_playlists(self):
+                return [playlist]
+
+            def compare_playlist(self, pl):
+                return ("IDENTIQUE", 0, 0)
+
+            def write_log(self, message, clear=False):
+                test.logs.append(message)
+
+            def _add_history(self, entry):
+                test.history.append(entry)
+
+            def write_hotcues(self, items, quiet=False):
+                return test.mod.App.write_hotcues(self, items, quiet=quiet)
+        return Ctl()
+
+    def six_marks(self):
+        return [f'<POSITION_MARK Name="{c["name"]}" Type="0" Start="{c["seconds"]}" Num="{c["index"]}" '
+                f'Red="{c["rgb"][0]}" Green="{c["rgb"][1]}" Blue="{c["rgb"][2]}"/>' for c in self.SIX]
+
+    def test_failed_verification_restores_the_file_and_is_not_counted(self):
+        workspace = self.workspace()
+        install("Serato", self.mod, workspace)
+        path = self.serato_file()
+        before = path.read_bytes()
+        ctl = self.controller(path, self.six_marks())
+        cues = self.mod.parse_markers_by_path(ctl.xml_path.get())[os.path.normcase(os.path.abspath(str(path)))]
+        with patch.object(SM, "update_legacy", lambda data, *a, **k: data):   # simulated encoding defect
+            self.mod.App.write_hotcues(ctl, [(str(path), cues)], quiet=True)
+        self.assertEqual(path.read_bytes(), before)                          # original restored
+        text = "\n".join(self.logs)
+        self.assertIn("Vérification après écriture échouée", text)
+        self.assertIn("Marqueurs vérifiés après écriture : 0", text)
+        self.assertIn("Marqueurs réellement écrits : 0", text)
+        self.assertIn("Erreurs : 1 fichier(s), 6 marqueur(s)", text)
+
+    def test_unchanged_signature_no_longer_hides_a_failed_transfer(self):
+        """RC1: same Rekordbox signature ⇒ « aucun changement », even if Serato lacks the cues."""
+        workspace = self.workspace()
+        install("Serato", self.mod, workspace)
+        path = self.serato_file()
+        ctl = self.controller(path, self.six_marks())
+        key = os.path.normcase(os.path.abspath(str(path)))
+        found = self.mod.parse_markers_by_path(ctl.xml_path.get())[key]
+        self.mod.inject_markers2_mp3(str(path), found["cues"], [])          # the RC1 transfer
+        self.mod.save_hotcue_state({key: self.mod.hotcue_signature(found["cues"], found["loops"])})
+        import serato_force
+        self.assertEqual(serato_force.stale_keys(self.mod, ctl), {key})
+        self.mod.App.sync_changes(ctl)
+        self.assertEqual(ref_view(path), self.expected())                  # transferred again
+        self.assertEqual(serato_force.stale_keys(self.mod, ctl), set())
+        final = [m for m in self.logs if "SYNCHRONISATION TERMINÉE" in m][-1]
+        self.assertIn("Hot Cues vérifiés après écriture : 6 sur 6 prévu(s)", final)
+        self.assertNotIn("Hot Cues écrits", final)
+        self.assertIn("vérifiés après écriture : 6", self.infos[-1][1])
+        self.assertEqual(self.history[-1]["cues"], 6)
+        report = [m for m in self.logs if "BILAN DES MARQUEURS" in m][-1]
+        for line in ("Marqueurs détectés dans Rekordbox : 6", "Marqueurs à transférer : 6",
+                     "Marqueurs réellement écrits : 6", "Marqueurs vérifiés après écriture : 6",
+                     "Marqueurs déjà présents avant écriture : 1", "Marqueurs ignorés : 0", "Erreurs : 0",
+                     "Ancien bloc Serato Markers_ mis à jour", "pas une validation dans Serato DJ Pro"):
+            self.assertIn(line, report)
+        self.assertFalse((self.dir / "_Serato_" / "Subcrates").exists())    # crates untouched
+
+    def test_forced_marker_transfer(self):
+        workspace = self.workspace()
+        install("Serato", self.mod, workspace)
+        path = self.serato_file()
+        ctl = self.controller(path, self.six_marks())
+        SM.write_mp3(self.mod, str(path), self.SIX, [])                    # already right
+        import serato_force
+        self.assertEqual(serato_force.stale_keys(self.mod, ctl), set())
+        self.mod.App.force_markers(ctl)
+        plan = workspace.plans[-1]
+        self.assertEqual(len(plan["changes"]), 1)
+        self.assertIn("Déjà conformes", plan["changes"][0]["before"])
+        self.assertTrue(any("Crates Serato non modifiés" in str(s) for s in plan["skipped"]))
+        self.assertEqual(ref_view(path), self.expected())
+        title, message = self.infos[-1]
+        self.assertEqual(title, "Forcer le transfert des marqueurs")
+        self.assertIn("Marqueurs vérifiés après écriture : 6", message)
+        self.assertIn("Fichiers en erreur (restaurés) : 0", message)
+        self.assertFalse((self.dir / "_Serato_" / "Subcrates").exists())
+        state = self.mod.load_hotcue_state()
+        self.assertIn(os.path.normcase(os.path.abspath(str(path))), state)
+        # Refusal: nothing written.
+        before = path.read_bytes()
+        workspace.confirm_plan = lambda plan: False
+        self.mod.App.force_markers(ctl)
+        self.assertEqual(path.read_bytes(), before)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

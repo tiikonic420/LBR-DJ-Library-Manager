@@ -90,7 +90,7 @@ if (-not (Test-Path -LiteralPath $Compiler)) { throw 'Compilateur .NET Framework
 if ($LASTEXITCODE -ne 0) { throw 'Compilation du lanceur x64 échouée.' }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Payload 'Documentation') | Out-Null
-foreach ($Doc in @('GUIDE_UTILISATEUR.md', 'REKORDSYNC_ENGINE6.md', 'PERFORMANCE3_RAPPORT.md', 'CHANGELOG_PERFORMANCE3.md', 'ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'VALIDATION_SERATO.md', 'PERFORMANCE_BETA2.md', 'QUALIFICATION_BETA2.md', 'AUDIT_SERATO_BETA3.md', 'QUALIFICATION_BETA3.md', 'ANOMALIES_CORRIGEES_BETA3.md', 'VALIDATION_BETA3.md', 'AUDIT_FINAL_RC1.md', 'QUALIFICATION_RC1.md', 'PERFORMANCE_RC1.md', 'VALIDATION_RC1.md')) {
+foreach ($Doc in @('GUIDE_UTILISATEUR.md', 'REKORDSYNC_ENGINE6.md', 'PERFORMANCE3_RAPPORT.md', 'CHANGELOG_PERFORMANCE3.md', 'ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'VALIDATION_SERATO.md', 'SERATO_RC2.md', 'QUALIFICATION_RC2.md', 'PERFORMANCE_BETA2.md', 'QUALIFICATION_BETA2.md', 'AUDIT_SERATO_BETA3.md', 'QUALIFICATION_BETA3.md', 'ANOMALIES_CORRIGEES_BETA3.md', 'VALIDATION_BETA3.md', 'AUDIT_FINAL_RC1.md', 'QUALIFICATION_RC1.md', 'PERFORMANCE_RC1.md', 'VALIDATION_RC1.md')) {
     $From = Join-Path $Root "Documentation\$Doc"
     if (Test-Path $From) { Copy-Item $From (Join-Path $Payload 'Documentation') }
 }
@@ -128,7 +128,7 @@ $Commit = try { (& git -C $Root rev-parse HEAD) } catch { "" }
     # LBR RekordSync 6.0 — Adaptive Engine: « FINAL » is shown only when this build ran and passed
     # every qualification suite (engine integrity hash included). Skipped tests never confirm it.
     rekordsync = 'LBR RekordSync 6.0 — Adaptive Engine'; rekordsync_qualification = $(if ($SkipTests) { 'pending' } else { 'confirmed' })
-    launcher_version = '3.0.0.4'; release_stage = 'Release Candidate'
+    launcher_version = '3.0.0.5'; release_stage = 'Release Candidate'
     windows_manual = 'pending (Product Owner)'; real_rekordbox_validation = 'pending (Product Owner)'
     stable = $false
 } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Payload 'VERSIONS.json')

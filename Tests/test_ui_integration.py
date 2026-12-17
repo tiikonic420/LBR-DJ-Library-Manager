@@ -63,6 +63,12 @@ def buttons(win):
     return out
 
 
+def walk(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from walk(child)
+
+
 def fully_inside(win, area):
     left, top, right, bottom = area
     x, y, w, h = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
@@ -237,6 +243,19 @@ try:
             pump(lambda: not app.hub.busy, 10)
             page = app.pages[key]
             check(f"{mode}_{key}_mapped", page.winfo_ismapped())
+    # RC2: « Forcer le transfert des marqueurs » next to « Sync auto », visible, and coordinated.
+    serato = app.ensure_module("Serato")
+    app.show_page("Serato")
+    pump(lambda: not app.hub.busy, 10)
+    force = getattr(serato, "force_markers_button", None)
+    check("serato_force_markers_button", force is not None and str(force.cget("text")) == "Forcer le transfert des marqueurs")
+    if force is not None:
+        pump(lambda: force.winfo_ismapped(), 5)
+        flow = force.master
+        check("serato_force_markers_visible", force.winfo_ismapped() and force.winfo_x() + force.winfo_width() <= flow.winfo_width()
+              and force.winfo_width() >= force.winfo_reqwidth())
+        check("serato_force_markers_coordinated", getattr(type(serato).force_markers, "__wrapped__", None) is not None)
+        check("serato_crate_rewrite_kept", any(str(w.cget("text")) == "Réécrire" for w in walk(serato) if w.winfo_class() == "TButton"))
     rekord = app.ensure_module("RekordSync")
     from rekordsync_v6 import BackupWindow
     window = BackupWindow(rekord)

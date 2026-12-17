@@ -19,10 +19,10 @@ from pathlib import Path
 from release_info import VERSION
 
 PRODUCT = "LBR DJ Library Manager"
-RELEASE = VERSION                                  # « PERFORMANCE 3.0 RC1 »
-RELEASE_STAGE = "Release Candidate"                # stays RC until the Product Owner validates the RC1
-RELEASE_NOTE = "Version candidate : non publiée comme stable avant la validation de la RC1 par le Product Owner."
-LAUNCHER_VERSION = "3.0.0.4"
+RELEASE = VERSION                                  # « PERFORMANCE 3.0 RC2 »
+RELEASE_STAGE = "Release Candidate"                # stays RC until the Product Owner validates the RC2
+RELEASE_NOTE = "Version candidate : non publiée comme stable avant la validation de la RC2 par le Product Owner."
+LAUNCHER_VERSION = "3.0.0.5"
 
 REKORDSYNC_NAME = "LBR RekordSync"
 REKORDSYNC_VERSION = "6.0"
@@ -69,19 +69,20 @@ def modules(record=None):
                            "information, pas une incompatibilité"),
         dict(key="TagStudio", name="Tag Studio", version="1.6", engine="Intégré",
              status="Module historique intégré", status_kind="ok",
-             validation="Qualification automatique · validation Product Owner à confirmer", compatibility="Aucun problème connu"),
+             validation="Validé par le Product Owner (RC1)", compatibility="Aucun problème connu"),
         dict(key="MusicGenre", name="MusicGenre", version="V2", engine="Intégré",
              status="FINAL (module historique)", status_kind="ok",
-             validation="Qualification automatique · validation Product Owner à confirmer", compatibility="Aucun problème connu"),
+             validation="Validé par le Product Owner (RC1)", compatibility="Aucun problème connu"),
         dict(key="Serato", name="Rekordbox → Serato", version="1.4", engine="Intégré",
-             status="FINAL", status_kind="ok", validation="Transfert validé par le Product Owner (Beta 3)",
-             compatibility="WAV : Hot Cues et Saved Loops non transférés (signalés dans le rapport)"),
+             status=RELEASE_STAGE, status_kind="info",
+             validation="Crates validés par le Product Owner · transfert des Hot Cues corrigé en RC2, à valider dans Serato DJ Pro",
+             compatibility="RC1 : Hot Cues masqués par l'ancien bloc Serato Markers_ (corrigé en RC2) · WAV : marqueurs non transférés"),
         dict(key="Bibliotheque", name="Bibliothèque intelligente", version="3.0", engine="Intégré",
-             status=RELEASE_STAGE, status_kind="info", validation="Qualification automatique · validation Product Owner à confirmer",
+             status=RELEASE_STAGE, status_kind="info", validation="Validé par le Product Owner (RC1)",
              compatibility="Aucun problème connu"),
         dict(key="Sauvegardes", name="Sauvegardes et récupération", version="3.0", engine="Intégré",
              status=RELEASE_STAGE, status_kind="info",
-             validation="Restauration validée (Beta 3) · suppression manuelle : à valider (nouveauté RC1)",
+             validation="Restauration et suppression manuelle validées par le Product Owner (RC1)",
              compatibility="Aucun problème connu"),
     ]
 

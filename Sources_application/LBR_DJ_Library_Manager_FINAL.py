@@ -169,6 +169,8 @@ class LBRManager(core.LBRManager):
                 module=importlib.import_module(ENGINES[key][0])
                 self.prepare_module(key,module)
                 app=module.App(body);app.pack(fill='both',expand=True);self.apps[key]=app
+                if key=='Serato':
+                    import serato_force;serato_force.add_button(app)
                 import module_skin;module_skin.polish(self,key,app)
                 if key=='TagStudio':
                     from presentation_cache import cache_pending_foreground
@@ -464,7 +466,7 @@ class LBRManager(core.LBRManager):
         specs={
             'MusicGenre':(['scan','apply'],['scan']),
             'RekordSync':(['scan','refresh_rb_folders','doctor','plan_all','import_collection','apply_all','sync_one_click','delete_selected_target'],['scan','refresh_rb_folders']),
-            'Serato':(['startup_load','watch_xml','load_xml','reload_xml','auto_detect_serato','refresh_statuses','apply_playlist_filter','select_changed_only','simulate_sync','marker_preview','run_diagnostic','sync_changes','hotcue_preview','force_rewrite','run_sync','restore_last_backup'],['startup_load','watch_xml','load_xml','refresh_statuses','apply_playlist_filter']),
+            'Serato':(['startup_load','watch_xml','load_xml','reload_xml','auto_detect_serato','refresh_statuses','apply_playlist_filter','select_changed_only','simulate_sync','marker_preview','run_diagnostic','sync_changes','hotcue_preview','force_markers','force_rewrite','run_sync','restore_last_backup'],['startup_load','watch_xml','load_xml','refresh_statuses','apply_playlist_filter']),
             'TagStudio':(['refresh','save','undo','rename','apply_cover','filename_to_tags','replace','export','load_rb','sort_by','apply_fields','clear_pending'],['refresh'])}
         cache=self.hub.cache
         for name in ({'MusicGenre':['read_tags'],'TagStudio':['read_tags','serato_info']}.get(key,[])):

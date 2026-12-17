@@ -173,21 +173,33 @@ def install(key, module, workspace):
         # Beta 2: slot-level merge keeps Serato data the transfer does not concern
         # (COLOR, BPMLOCK, FLIP, cues/loops in slots Rekordbox does not define).
         import serato_markers
-        run = {'collector': None, 'failed': set()}
+        run = {'collector': None, 'failed': set(), 'last': None}
         original = serato_markers.preserving_injector(module, lambda: run['collector'])
         write_hotcues = module.App.write_hotcues
         @functools.wraps(write_hotcues)
         def reported_write(controller, items, *args, **kwargs):
             run['collector'] = serato_markers.Collector()
+            # RC2: markers detected in Rekordbox and not transferable, for the files concerned.
+            try:
+                totals = serato_markers.transfer_report(controller.xml_path.get(), [p for p, _ in items])['totals']
+                ignored = totals['memory_cues'] + totals['memory_loops_dropped'] + totals['other'] + totals['unsupported_markers']
+                run['collector'].ignored = ignored
+                run['collector'].detected = (totals['hot_cues'] + totals['hot_loops'] + totals['memory_loops'] + ignored)
+            except Exception:
+                pass
             try:
                 return write_hotcues(controller, items, *args, **kwargs)
             finally:
                 collector, run['collector'] = run['collector'], None
+                run['last'] = collector
                 collector.save()
                 run['failed'] = set(collector.failed)
                 if collector.files or collector.failed:
                     controller.write_log('\n=== BILAN DES MARQUEURS ===\n' + collector.summary())
         module.App.write_hotcues = reported_write
+        # RC2: change detection from the file itself, verified end-of-sync figures, forced transfer.
+        import serato_force
+        serato_force.install(module, workspace, run)
         # Beta 3: the historical caller records the new signature of every file it tried,
         # even when the write failed (for example a FLAC not yet analysed by Serato), so
         # the file was never proposed again. Keep the previous signature for those files.

@@ -1,5 +1,18 @@
 # Guide des nouvelles fonctions
 
+## PERFORMANCE 3.0 RC2 — Hot Cues vers Serato
+
+- **Sync auto** relit maintenant les marqueurs présents dans chaque fichier : un morceau dont
+  Serato n'a pas les bons Hot Cues est reproposé, même si rien n'a changé dans Rekordbox.
+- **Forcer le transfert des marqueurs** (à côté de *Sync auto*) : sélectionne des playlists,
+  clique, lis l'aperçu (état actuel de chaque fichier vu par Serato), confirme. Chaque
+  fichier est sauvegardé, transféré puis relu. Les crates ne sont pas touchés : pour eux,
+  utilise *Réécrire* dans les outils avancés.
+- Lis le **bilan des marqueurs** : seuls les « marqueurs vérifiés après écriture » sont
+  réellement présents dans les fichiers. C'est une vérification binaire : contrôle les
+  morceaux dans Serato DJ Pro (Serato fermé pendant le transfert ; si besoin, relis les tags
+  du morceau dans Serato).
+- Procédure de contrôle et fichiers témoins : `SERATO_RC2.md`.
 ## PERFORMANCE 3.0 RC1 — version candidate
 
 > Release Candidate : à valider sur le PC de test avant toute publication stable, jamais

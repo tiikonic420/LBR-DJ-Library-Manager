@@ -106,11 +106,11 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
-      - name: Upload portable RC1 (unsigned, Release Candidate, test PC only)
+      - name: Upload portable RC2 (unsigned, Release Candidate, test PC only)
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.0-RC1-Windows-x64
+          name: LBR-PERFORMANCE-3.0-RC2-Windows-x64
           path: |
             Distribution/*.zip
             Distribution/*.zip.sha256

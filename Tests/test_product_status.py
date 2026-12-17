@@ -1,4 +1,4 @@
-"""PERFORMANCE 3.0 RC1 — module status and official identity (synthetic profile only).
+"""PERFORMANCE 3.0 RC2 — module status and official identity (synthetic profile only).
 
 * LBR RekordSync 6.0 — Adaptive Engine: official name, version 6.0, engine « Adaptive Engine »;
 * its status is « FINAL » only when the package records a confirmed final qualification;
@@ -57,13 +57,13 @@ class Identity(unittest.TestCase):
         self.assertTrue(PS.rekordsync_qualified(record))
 
     def test_software_stays_release_candidate(self):
-        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 RC1")
+        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 RC2")
         soft = PS.software()
         self.assertEqual(soft["stage"], "Release Candidate")
-        self.assertEqual(soft["launcher"], "3.0.0.4")
+        self.assertEqual(soft["launcher"], "3.0.0.5")
         self.assertFalse(soft["stable"])
         launcher = (ROOT / "Build" / "Launcher.cs").read_text(encoding="utf-8-sig")
-        self.assertIn('AssemblyFileVersion("3.0.0.4")', launcher)
+        self.assertIn('AssemblyFileVersion("3.0.0.5")', launcher)
 
     def test_no_invented_validation(self):
         for row in PS.modules({}):
@@ -71,7 +71,11 @@ class Identity(unittest.TestCase):
                 self.assertTrue(row[field], (row["key"], field))
         # Only modules the Product Owner actually validated may say so without qualification.
         owners = {r["key"] for r in PS.modules({}) if r["validation"].startswith("Validé par le Product Owner")}
-        self.assertEqual(owners, {"RekordSync"})
+        # RC1 validated by the Product Owner, except the Rekordbox → Serato hot cue transfer (RC2 fix).
+        self.assertEqual(owners, {"RekordSync", "TagStudio", "MusicGenre", "Bibliotheque"})
+        serato = [r for r in PS.modules({}) if r["key"] == "Serato"][0]
+        self.assertIn("à valider dans Serato DJ Pro", serato["validation"])
+        self.assertNotEqual(serato["status"], "FINAL")
 
     def test_third_party_credits_kept(self):
         names = " ".join(n for n, _, _ in PS.THIRD_PARTY)
@@ -80,7 +84,7 @@ class Identity(unittest.TestCase):
         self.assertTrue(all("tierce" in note for _, _, note in PS.THIRD_PARTY))
         report = PS.report()
         self.assertEqual(report["rekordsync"], PS.REKORDSYNC_FULL)
-        self.assertIn("RC1", report["application"])
+        self.assertIn("RC2", report["application"])
 
     def test_engine_unchanged(self):
         # The identity change is presentation only: engine version, paths and preferences unchanged.
@@ -189,7 +193,7 @@ class HomePage(unittest.TestCase):
             walk(dash)
             joined = "\n".join(texts)
             for expected in ("LBR RekordSync", "6.0 · Adaptive Engine", "Validation : Validé par le Product Owner",
-                             "Release Candidate", "PERFORMANCE 3.0 RC1", "Compatibilité :"):
+                             "Release Candidate", "PERFORMANCE 3.0 RC2", "Compatibilité :"):
                 self.assertIn(expected, joined)
             badge = dash.module_rows["RekordSync"]
             self.assertIn(str(badge.cget("text")).strip(), ("FINAL", "Qualification finale en attente"))
@@ -248,7 +252,7 @@ class HomePage(unittest.TestCase):
             app.update()
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["rekordsync"], PS.REKORDSYNC_FULL)
-            self.assertIn("RC1", data["application"])
+            self.assertIn("RC2", data["application"])
             self.assertIn("4.0 RC2", data["application_historique"])
             self.assertEqual(errors, [])
         finally:

@@ -1,5 +1,33 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0 RC2 — Release Candidate — 2026-12-17 (branche `feature/claude-performance-final`, lanceur 3.0.0.5)
+
+Statut : **Release Candidate**, non stable. La RC1 est validée par le Product Owner, sauf le
+transfert des Hot Cues de Rekordbox vers Serato : c'est l'objet de la RC2. Validation finale
+du transfert dans Serato DJ Pro par le Product Owner. Détail : `SERATO_RC2.md`.
+
+### Rekordbox → Serato : Hot Cues
+- **Cause corrigée** : l'ancien bloc `Serato Markers_`, auquel Serato DJ Pro donne la
+  priorité pour les pads 1 à 5, n'était pas mis à jour. Il l'est maintenant, de façon
+  cohérente avec `Serato Markers2` ; les autres entrées et la couleur du morceau sont
+  conservées.
+- Relecture de chaque fichier après écriture, selon la priorité de Serato. Tout écart met
+  le fichier en erreur, et le fichier est restauré depuis sa sauvegarde vérifiée.
+- Détection des modifications fondée sur les marqueurs réellement présents dans le fichier :
+  un transfert absent ou échoué est reproposé même si les Hot Cues Rekordbox n'ont pas changé.
+- Bilan détaillé : détectés, à transférer, réellement écrits, vérifiés après écriture, déjà
+  présents, ignorés, erreurs. La fin de « Sync auto » affiche les nombres vérifiés, plus les
+  nombres prévus.
+- Nouveau bouton **Forcer le transfert des marqueurs** : retransfère les Hot Cues et boucles
+  des playlists sélectionnées, avec aperçu, confirmation et sauvegardes ; les crates ne sont
+  pas modifiés.
+- Le moteur LBR RekordSync 6.0 — Adaptive Engine et le module historique Serato 1.4 ne sont
+  pas modifiés.
+
+### État des modules
+- Validations Product Owner de la RC1 enregistrées (Tag Studio, MusicGenre, Bibliothèque,
+  Sauvegardes). Rekordbox → Serato repasse en « Release Candidate » : transfert des Hot Cues
+  à valider dans Serato DJ Pro.
 ## 3.0 RC1 — Release Candidate — 2026-12-17 (branche `feature/claude-performance-final`, lanceur 3.0.0.4)
 
 Statut : **Release Candidate**, non stable : aucune publication stable avant la validation

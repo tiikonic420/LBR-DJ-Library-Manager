@@ -187,6 +187,192 @@ def geob_payload(records):
     return raw.ljust(470, b"\x00")
 
 
+# ------------------------------------------------------------------ legacy "Serato Markers_" (RC2)
+# MP3/AIFF files analysed by Serato DJ Pro also carry the legacy "Serato Markers_" GEOB frame:
+# header 02 05, uint32 count (14), 14 entries of 22 bytes (5 hot cues, then 9 loops), 4-byte
+# track colour. Positions and colours use Serato's 7-bit "serato32" encoding, 7F7F7F7F = unset.
+# Serato DJ Pro gives this frame PRIORITY over "Serato Markers2" (serato-tags documentation;
+# Mixxx's emulation: a hot cue 1-5 unset in Markers_ is ignored even if Markers2 holds it).
+# Until RC1, LBR rewrote Markers2 only: the stale Markers_ hid or overrode the transferred hot cues.
+LEGACY_DESC = "Serato Markers_"
+LEGACY_CUES, LEGACY_LOOPS, LEGACY_ENTRY = 5, 9, 22
+UNSET = b"\x7f\x7f\x7f\x7f"
+_FIELD = b"\x00\x7f\x7f\x7f\x7f\x7f"
+
+
+def serato32_encode(value):
+    value = int(value)
+    if not 0 <= value < (1 << 28):
+        raise MarkersError(f"Valeur hors limites pour Serato Markers_ : {value}")
+    return bytes(((value >> 21) & 0x7F, (value >> 14) & 0x7F, (value >> 7) & 0x7F, value & 0x7F))
+
+
+def serato32_decode(data):
+    return (data[0] << 21) | (data[1] << 14) | (data[2] << 7) | data[3]
+
+
+def parse_legacy(data):
+    """Split a "Serato Markers_" ID3 payload into (header, [14 entries], footer, trailing)."""
+    size = 6 + (LEGACY_CUES + LEGACY_LOOPS) * LEGACY_ENTRY + 4
+    if len(data) < size or data[:2] != b"\x02\x05":
+        raise MarkersError("Bloc Serato Markers_ non reconnu : fichier laissé intact.")
+    count = struct.unpack(">I", data[2:6])[0]
+    if count != LEGACY_CUES + LEGACY_LOOPS:
+        raise MarkersError(f"Bloc Serato Markers_ inattendu ({count} entrées) : fichier laissé intact.")
+    entries = [bytes(data[6 + i * LEGACY_ENTRY:6 + (i + 1) * LEGACY_ENTRY]) for i in range(count)]
+    for n, entry in enumerate(entries):
+        if entry[10:16] != _FIELD or (entry[0] != 0x7F and entry[20] != (1 if n < LEGACY_CUES else 3)):
+            raise MarkersError("Entrée Serato Markers_ non reconnue : fichier laissé intact.")
+    return bytes(data[:6]), entries, bytes(data[size - 4:size]), bytes(data[size:])
+
+
+def legacy_entry_info(entry):
+    """None when unset, else {start_ms, end_ms (or None), rgb}."""
+    if entry[0] == 0x7F:
+        return None
+    end = None if entry[5] == 0x7F else serato32_decode(entry[6:10])
+    rgb = serato32_decode(entry[16:20])
+    return {"start_ms": serato32_decode(entry[1:5]), "end_ms": end,
+            "rgb": ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)}
+
+
+def _rgb32(rgb):
+    r, g, b = (int(v) & 0xFF for v in rgb)
+    return serato32_encode((r << 16) | (g << 8) | b)
+
+
+def legacy_cue_entry(ms, rgb):
+    return b"\x00" + serato32_encode(ms) + b"\x7f" + UNSET + _FIELD + _rgb32(rgb) + b"\x01\x00"
+
+
+def legacy_loop_entry(start_ms, end_ms, rgb, locked=0):
+    return (b"\x00" + serato32_encode(start_ms) + b"\x00" + serato32_encode(end_ms) + _FIELD
+            + _rgb32(rgb) + b"\x03" + bytes([1 if locked else 0]))
+
+
+def legacy_unset(cue):
+    return b"\x7f" + UNSET + b"\x7f" + UNSET + _FIELD + b"\x00\x00\x00\x00" + (b"\x01" if cue else b"\x03") + b"\x00"
+
+
+def update_legacy(data, cues, loops, removed_cues=(), removed_loops=()):
+    """New Markers_ payload: Rekordbox slots set, slots LBR removed unset, everything else kept."""
+    header, entries, footer, trailing = parse_legacy(data)
+    for cue in cues:
+        slot = int(cue["index"])
+        if slot < LEGACY_CUES:
+            entries[slot] = legacy_cue_entry(_ms(cue["seconds"]), cue["rgb"])
+    for loop in loops:
+        slot = int(loop["index"])
+        if slot < LEGACY_LOOPS:
+            start = _ms(loop["start"])
+            entries[LEGACY_CUES + slot] = legacy_loop_entry(start, max(start, _ms(loop["end"])),
+                                                            loop.get("rgb", (39, 170, 225)), entries[LEGACY_CUES + slot][21] & 1)
+    for slot in removed_cues:
+        if slot < LEGACY_CUES:
+            entries[slot] = legacy_unset(True)
+    for slot in removed_loops:
+        if slot < LEGACY_LOOPS:
+            entries[LEGACY_CUES + slot] = legacy_unset(False)
+    return header + b"".join(entries) + footer + trailing
+
+
+def _ms(seconds):
+    return max(0, int(round(float(seconds) * 1000)))
+
+
+# ------------------------------------------------------------------ what Serato DJ Pro shows (RC2)
+def _geob(tags, desc):
+    frames = [f for f in tags.getall("GEOB") if getattr(f, "desc", "") == desc] if tags else []
+    return frames[0].data if frames else None
+
+
+def read_blocks(path):
+    """(Markers2 records, Markers_ payload or None) of a file; read-only."""
+    ext = Path(path).suffix.lower()
+    if ext == ".mp3":
+        from mutagen.id3 import ID3, ID3NoHeaderError
+        try:
+            tags = ID3(path)
+        except ID3NoHeaderError:
+            return [], None
+    elif ext in (".aif", ".aiff"):
+        from mutagen.aiff import AIFF
+        tags = AIFF(path).tags
+    elif ext == ".flac":
+        return read_markers(path), None   # FLAC: Markers2 only (no Markers_ for this format)
+    else:
+        raise MarkersError(f"Format non pris en charge pour les marqueurs : {ext}")
+    data = _geob(tags, "Serato Markers2")
+    return (decode_geob(data) if data else []), _geob(tags, LEGACY_DESC)
+
+
+def effective_markers(path):
+    """Hot cues and loops as Serato DJ Pro uses them: Markers2, then Markers_ takes priority.
+
+    Strict reading: when Markers_ exists, a hot cue 1-5 it marks unset counts as absent and a
+    set one takes its position and colour (the name stays from Markers2)."""
+    records, legacy = read_blocks(path)
+    cues, loops = {}, {}
+    for typ, body in records:
+        if typ == b"CUE" and len(body) >= 13:
+            cue = decode_cue(body)
+            cues[cue["index"]] = {"ms": int(round(cue["seconds"] * 1000)), "rgb": cue["rgb"], "name": cue["name"]}
+        elif typ == b"LOOP" and len(body) >= 21:
+            loop = decode_loop(body)
+            loops[loop["index"]] = {"start_ms": int(round(loop["start"] * 1000)), "end_ms": int(round(loop["end"] * 1000)),
+                                    "name": loop["name"]}
+    if legacy is not None:
+        _, entries, _, _ = parse_legacy(legacy)
+        for slot in range(LEGACY_CUES):
+            info = legacy_entry_info(entries[slot])
+            if info is None:
+                cues.pop(slot, None)
+            else:
+                cues[slot] = {"ms": info["start_ms"], "rgb": info["rgb"], "name": cues.get(slot, {}).get("name", "")}
+        for slot in range(LEGACY_LOOPS):
+            info = legacy_entry_info(entries[LEGACY_CUES + slot])
+            if info is not None and info["end_ms"] is not None:
+                loops[slot] = {"start_ms": info["start_ms"], "end_ms": info["end_ms"],
+                               "name": loops.get(slot, {}).get("name", "")}
+    return {"cues": cues, "loops": loops, "legacy": legacy is not None}
+
+
+def compare(path, cues, loops, strict=True):
+    """Check the markers Serato would show against the expected Rekordbox markers.
+
+    Returns {"ok": [...], "bad": [(slot label, reason), ...], "legacy": bool}. ``strict`` also
+    compares colours and names (verification after writing); otherwise slot and position only
+    (change detection: a colour changed in Serato is not a failed transfer)."""
+    view = effective_markers(path)
+    ok, bad = [], []
+    for cue in cues:
+        slot, label = int(cue["index"]), f"Hot Cue {chr(65 + int(cue['index']))}"
+        got = view["cues"].get(slot)
+        if got is None:
+            bad.append((label, "absent pour Serato"))
+        elif got["ms"] != _ms(cue["seconds"]):
+            bad.append((label, f"position {got['ms']} ms au lieu de {_ms(cue['seconds'])} ms"))
+        elif strict and tuple(got["rgb"]) != tuple(cue["rgb"]):
+            bad.append((label, "couleur différente"))
+        elif strict and got["name"] != (cue.get("name") or ""):
+            bad.append((label, "nom différent"))
+        else:
+            ok.append(label)
+    for loop in loops:
+        slot, label = int(loop["index"]), f"Boucle {int(loop['index']) + 1}"
+        got = view["loops"].get(slot)
+        start = _ms(loop["start"])
+        if got is None:
+            bad.append((label, "absente pour Serato"))
+        elif (got["start_ms"], got["end_ms"]) != (start, max(start, _ms(loop["end"]))):
+            bad.append((label, "positions différentes"))
+        elif strict and got["name"] != (loop.get("name") or ""):
+            bad.append((label, "nom différent"))
+        else:
+            ok.append(label)
+    return {"ok": ok, "bad": bad, "legacy": view["legacy"]}
+
+
 # ------------------------------------------------------------------ writers
 def _id3_version(tags):
     """Keep the file's ID3 version: v2.3 stays v2.3 (the historical writer forced v2.4)."""
@@ -200,6 +386,13 @@ def _id3_merge(module, tags, cues, loops, previous=None):
     existing = decode_geob(current[0].data) if current else []
     records, report = merge(module, existing, cues, loops, previous)
     keep = [f for f in tags.getall("GEOB") if getattr(f, "desc", "") != "Serato Markers2"]
+    # RC2: keep the legacy Markers_ frame consistent, since Serato DJ Pro gives it priority.
+    # Refused (file left intact) if it cannot be decoded; not created when absent.
+    report["legacy"] = "absent"
+    for frame in keep:
+        if getattr(frame, "desc", "") == LEGACY_DESC:
+            frame.data = update_legacy(frame.data, cues, loops, report["removed_cues"], report["removed_loops"])
+            report["legacy"] = "mis à jour"
     tags.delall("GEOB")
     for frame in keep:
         tags.add(frame)
@@ -334,6 +527,10 @@ class Collector:
         self.failed = {}      # path_key -> error
         self.written = {}     # path_key -> {"CUE:n": hex, ...} for files written in this run
         self._previous = None
+        self.written_slots = 0     # markers actually written (before verification)
+        self.failed_slots = 0      # markers of files in error (restored)
+        self.detected = None       # Rekordbox markers detected for the tracks concerned
+        self.ignored = None        # markers not transferable (memory cues, fades, formats…)
 
     def previous(self, key):
         if self._previous is None:
@@ -343,6 +540,9 @@ class Collector:
     def save(self):
         save_written(self.written)
 
+    def verified(self):
+        return sum(f.get("verified", 0) for f in self.files)
+
     def summary(self):
         lines = []
         kept_cues = sum(len(f["kept_cues"]) for f in self.files)
@@ -350,8 +550,22 @@ class Collector:
         removed = sum(len(f.get("removed_cues", [])) + len(f.get("removed_loops", [])) for f in self.files)
         defaulted = sum(len(f.get("default_colors", [])) for f in self.files)
         kept_records = sorted({r for f in self.files for r in f["kept_records"]})
-        lines.append(f"Hot Cues écrits : {sum(len(f['cues']) for f in self.files)} • boucles écrites : "
-                     f"{sum(len(f['loops']) for f in self.files)} (fichiers : {len(self.files)})")
+        planned = sum(len(f["cues"]) + len(f["loops"]) for f in self.files) + self.failed_slots
+        lines.append("Marqueurs détectés dans Rekordbox : " + ("—" if self.detected is None else str(self.detected)))
+        lines.append(f"Marqueurs à transférer : {planned}")
+        lines.append(f"Marqueurs réellement écrits : {self.written_slots}")
+        lines.append(f"Marqueurs vérifiés après écriture : {self.verified()} "
+                     f"(fichiers vérifiés : {len(self.files)})")
+        lines.append(f"Marqueurs déjà présents avant écriture : {sum(f.get('already', 0) for f in self.files)}")
+        lines.append("Marqueurs ignorés : " + ("—" if self.ignored is None else str(self.ignored)))
+        lines.append(f"Erreurs : {len(self.failed)} fichier(s), {self.failed_slots} marqueur(s) ; fichier(s) restauré(s)")
+        for path, error in list(self.failed.items())[:20]:
+            lines.append(f"  • {Path(path).name} : {error}")
+        legacy = sum(1 for f in self.files if f.get("legacy") == "mis à jour")
+        if legacy:
+            lines.append(f"Ancien bloc Serato Markers_ mis à jour (prioritaire dans Serato) : {legacy} fichier(s)")
+        lines.append("Vérification binaire du fichier, pas une validation dans Serato DJ Pro : contrôle "
+                     "le morceau dans Serato (relance l'analyse des tags si besoin).")
         replaced = sum(len(f["replaced_cues"]) + len(f["replaced_loops"]) for f in self.files)
         if replaced:
             lines.append(f"Emplacements Serato remplacés par ceux de Rekordbox : {replaced}")
@@ -367,8 +581,7 @@ class Collector:
         if kept_records:
             lines.append("Autres données Serato conservées : " + ", ".join(kept_records))
         if self.failed:
-            lines.append(f"Fichiers non modifiés (erreur) : {len(self.failed)} ; ils seront proposés de nouveau "
-                         "au prochain transfert")
+            lines.append("Les fichiers en erreur seront proposés de nouveau au prochain transfert.")
         return "\n".join(lines)
 
 
@@ -385,14 +598,35 @@ def preserving_injector(module, collector_ref):
         key = path_key(audio_path)
         cues, defaulted = prepare_cues(cues)
         previous = collector.previous(key) if collector is not None else load_written().get(key)
+        loops = loops or []
+        planned = len(cues) + len(loops)
+        written = 0
         try:
-            report = writers[ext](module, audio_path, cues, loops or [], previous)
+            try:
+                before = compare(audio_path, cues, loops)
+            except Exception:
+                before = {"ok": [], "bad": [], "legacy": False}
+            report = writers[ext](module, audio_path, cues, loops, previous)
+            written = planned
+            # RC2: read the file back and check what Serato DJ Pro will use (Markers_ priority).
+            # Any difference fails the file: the protected write then restores the original.
+            after = compare(audio_path, cues, loops)
+            if after["bad"]:
+                raise MarkersError("Vérification après écriture échouée : " +
+                                   " ; ".join(f"{label} {reason}" for label, reason in after["bad"]))
         except Exception as exc:
             if collector is not None:
                 collector.failed[key] = str(exc)
-            raise
+                collector.failed_slots += planned
+            raise   # the protected write restores the original: nothing counted as written
+        if collector is not None:
+            collector.written_slots += written
         report["path"] = str(audio_path)
         report["default_colors"] = defaulted
+        report["verified"] = len(after["ok"])
+        report["verified_cues"] = sum(1 for label in after["ok"] if label.startswith("Hot Cue"))
+        report["verified_loops"] = report["verified"] - report["verified_cues"]
+        report["already"] = len(before["ok"])
         written = report.pop("written", {})
         if collector is not None:
             collector.files.append(report)
