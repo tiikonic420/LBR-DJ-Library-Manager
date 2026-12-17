@@ -141,6 +141,7 @@ def apply_styles(app, c):
         ("Header.TLabel", "bg", "text", f["display"]), ("Status.TLabel", "bg", "muted", f["small"]),
         ("CardTitle.TLabel", "card", "text", f["heading"]), ("Section.TLabel", "card", "subtle", f["caption"]),
         ("Big.TLabel", "card", "text", f["title"]), ("Muted.TLabel", "card", "muted", f["body"]),
+        ("Danger.TLabel", "card", "red", f["body"]),
     ]:
         s.configure(name, background=c[bg], foreground=c[fg], font=font)
     for accent in ("blue", "purple", "orange", "green", "teal", "red", "warn"):

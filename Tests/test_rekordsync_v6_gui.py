@@ -96,6 +96,84 @@ class RekordSyncGui(unittest.TestCase):
         app.hub.shutdown()
         app.destroy()
 
+    def test_delete_playlist_and_folder_from_main_window(self):
+        """Beta 3: separate deletion path, both modes, real preview window and workers."""
+        import sqlite3
+        from LBR_DJ_Library_Manager_FINAL import LBRManager
+        import studio_dialogs
+        answers, confirms = [], []
+        self.enterContext(patch.object(studio_dialogs.StudioDialogs, "confirm",
+                                       lambda self_, title, message, action, **k: confirms.append(title) or True))
+        self.enterContext(patch.object(studio_dialogs.StudioDialogs, "show",
+                                       lambda self_, title, message, **k: answers.append((title, message))))
+        app = LBRManager()
+        def cleanup():
+            try:
+                app.destroy()
+            except Exception:
+                pass
+        self.addCleanup(cleanup)
+        app.geometry("1280x860+20+20")
+        app.show_page("RekordSync")
+        page = app.apps["RekordSync"]
+        module = sys.modules[type(page).__module__]
+        seen = []
+        original = module.DeleteDialog.show
+        wanted = {"mode": "playlist_only"}
+
+        def automatic(dialog):
+            def act():
+                win = getattr(dialog, "win", None)
+                if win is None or not win.winfo_exists() or not win.winfo_viewable():
+                    app.after(50, act)
+                    return
+                win.update_idletasks()
+                left, top, right, bottom = studio_dialogs.work_area(win)
+                seen.append({"inside": win.winfo_rootx() >= left and win.winfo_rooty() >= top
+                             and win.winfo_rootx() + win.winfo_width() <= right
+                             and win.winfo_rooty() + win.winfo_height() <= bottom,
+                             "button": dialog.confirm_btn.winfo_viewable(),
+                             "default": dialog.mode.get(), "rows": len(dialog.tracks.get_children())})
+                dialog.mode.set(wanted["mode"])
+                dialog._mode_changed()
+                dialog.confirm_btn.invoke()
+            app.after(100, act)
+            return original(dialog)
+        self.enterContext(patch.object(module.DeleteDialog, "show", automatic))
+
+        page.refresh_tree()
+        self.assertTrue(self.pump(app, lambda: page._delete_map and not app.hub.busy), "tree not loaded")
+        label = next(k for k, v in page._delete_map.items() if v == "12")
+        page.delete_target.set(label)
+        page.delete_selected()
+        self.assertTrue(self.pump(app, lambda: any(t == "Suppression terminée" for t, _ in answers)
+                                  and not app.hub.busy), answers)
+        self.assertEqual(seen[0], {"inside": True, "button": True, "default": "playlist_only", "rows": 1})
+        self.assertEqual(confirms, ["Confirmer la suppression"])
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM djmdPlaylist WHERE ID='12'").fetchone()[0], 0)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM djmdContent WHERE ID='7'").fetchone()[0], 1)
+        con.close()
+        self.assertTrue(self.pump(app, lambda: "12" not in page._delete_map.values() and not app.hub.busy))
+
+        # Folder with its sub-playlist, Collection cleanup (double confirmation).
+        wanted["mode"] = "cleanup_collection"
+        answers.clear(); confirms.clear()
+        label = next(k for k, v in page._delete_map.items() if v == "10")
+        page.delete_target.set(label)
+        page.delete_selected()
+        self.assertTrue(self.pump(app, lambda: any(t == "Suppression terminée" for t, _ in answers)
+                                  and not app.hub.busy), answers)
+        self.assertEqual(confirms, ["Confirmer la suppression", "Retirer aussi de la Collection ?"])
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM djmdPlaylist WHERE ID IN ('10','11')").fetchone()[0], 0)
+        self.assertEqual(sorted(r[0] for r in con.execute("SELECT ID FROM djmdContent WHERE ID IN ('1','2','3')")), [])
+        con.close()
+        backups = list((Path(os.environ["LBR_RS_BACKUPS"])).iterdir())
+        self.assertEqual(len(backups), 2)
+        app.hub.shutdown()
+        app.destroy()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -730,6 +730,7 @@ def collect_backups(workspace, serato_root, full=False, checkpoint=lambda: None)
     try:
         import rekord_engine as engine
         kinds = {"pre-sync": "Avant synchronisation", "manual": "Manuelle", "pre-repair": "Avant réparation",
+                 "pre-delete": "Avant suppression",
                  "safety-before-restore": "Sécurité avant restauration"}
         for b in engine.list_backups(full=full):
             checkpoint()

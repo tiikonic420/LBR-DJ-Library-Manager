@@ -18,6 +18,7 @@ APP = "RekordSync"
 VERSION = "6.0"
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "rekord_engine.py"
+DELETE_ENGINE = ROOT / "rekord_delete.py"  # separate deletion path (Beta 3), same worker protocol
 
 
 def settings_path() -> Path:
@@ -51,7 +52,8 @@ def worker_python() -> str:
 class EngineCall:
     """Run one engine operation in a worker process and stream its events."""
 
-    def __init__(self, operation, request, on_event=None):
+    def __init__(self, operation, request, on_event=None, script=None):
+        self.script = Path(script or ENGINE)
         self.operation = operation
         self.request = request
         self.on_event = on_event or (lambda event: None)
@@ -72,7 +74,7 @@ class EngineCall:
         # -s: no user site-packages; -X utf8: UTF-8 pipes whatever the Windows code page.
         # The script folder (Sources_application / _internal\app) is the only import root added.
         self.process = subprocess.Popen(
-            [worker_python(), "-s", "-X", "utf8", str(ENGINE), self.operation, "--cancel-file", self.cancel_file],
+            [worker_python(), "-s", "-X", "utf8", str(self.script), self.operation, "--cancel-file", self.cancel_file],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", creationflags=flags, env=env, cwd=str(ROOT))
         self.process.stdin.write(json.dumps(self.request, ensure_ascii=False))
@@ -121,6 +123,8 @@ class App(ttk.Frame):
         self.preview = None
         self.call = None
         self.nodes = []
+        self.delete_target = tk.StringVar(self)
+        self._delete_map = {}
         self.log_visible = False
         self.build()
         self.source.trace_add("write", lambda *_: self._source_changed())
@@ -144,7 +148,8 @@ class App(ttk.Frame):
         self.dest_combo.grid(row=0, column=1, sticky="ew")
         ttk.Button(row, text="Actualiser Rekordbox", command=self.refresh_tree).grid(row=0, column=2, padx=(8, 0))
         label(p, "Dossier Rekordbox : existant ou nouveau (créé automatiquement). « A / B » crée une hiérarchie.")
-        opts = Flow(p); opts.pack(fill="x", pady=(4, 0))
+        label(p, "Retraits pendant la synchronisation (aucune playlist n'est supprimée)", "Section.TLabel")
+        opts = Flow(p); opts.pack(fill="x")
         ttk.Checkbutton(opts, text="Retirer des playlists les morceaux absents du dossier source",
                         variable=self.remove_from_playlists)
         ttk.Checkbutton(opts, text="Retirer aussi de la Collection les morceaux devenus inutilisés (confirmation séparée)",
@@ -170,6 +175,16 @@ class App(ttk.Frame):
         self.tree.bind("<Button-1>", self.on_click)
         self.tree.bind("<space>", self.on_space)
         self.tree.bind("<Double-1>", lambda e: self.show_details())
+
+        p = panel(self, "03  /  SUPPRIMER UNE PLAYLIST OU UN DOSSIER REKORDBOX")
+        label(p, "Opération séparée de la synchronisation : aperçu détaillé, sauvegarde vérifiée et confirmation "
+                 "avant toute écriture. Rekordbox doit être fermé. Aucun fichier musical n'est supprimé du disque.")
+        row = ttk.Frame(p, style="Card.TFrame"); row.pack(fill="x", pady=(0, 2)); row.columnconfigure(0, weight=1)
+        self.delete_combo = ttk.Combobox(row, textvariable=self.delete_target, state="readonly",
+                                         values=("Actualise Rekordbox pour lister les playlists",))
+        self.delete_combo.grid(row=0, column=0, sticky="ew")
+        self.delete_btn = ttk.Button(row, text="Supprimer…", style="Red.TButton", command=self.delete_selected)
+        self.delete_btn.grid(row=0, column=1, padx=(8, 0))
 
         tools = ttk.Frame(self, style="Card.TFrame", padding=12); tools.pack(fill="x")
         actions(tools, [("Diagnostic et réparation", self.diagnose),
@@ -241,7 +256,7 @@ class App(ttk.Frame):
 
     def busy(self, running):
         def apply():
-            for button in (self.analyse_btn,):
+            for button in (self.analyse_btn, self.delete_btn):
                 button.state(["disabled"] if running else ["!disabled"])
             self.cancel_btn.state(["!disabled"] if running else ["disabled"])
             can = bool(self.preview and self.preview.get("can_apply")) and not running
@@ -251,7 +266,7 @@ class App(ttk.Frame):
                 self.progress.configure(mode="determinate", value=0)
         self.ui(apply)
 
-    def run_engine(self, title, operation, request, done, *, cancellable=True):
+    def run_engine(self, title, operation, request, done, *, cancellable=True, script=None):
         """Start a worker in the coordinator thread and report on the UI thread."""
         def on_event(event):
             if event.get("event") == "phase":
@@ -261,7 +276,7 @@ class App(ttk.Frame):
                 self.ui(self._progress, event.get("done") or 0, event.get("total") or 0, event.get("message") or "")
 
         def job():
-            self.call = EngineCall(operation, request, on_event)
+            self.call = EngineCall(operation, request, on_event, script)
             self.busy(True)
             try:
                 result = self.call.run()
@@ -279,7 +294,8 @@ class App(ttk.Frame):
         hub = self.hub
         if hub is not None and hub.busy:
             # One coordinated task at a time: start as soon as the current one ends.
-            self.after(250, lambda: self.run_engine(title, operation, request, done, cancellable=cancellable))
+            self.after(250, lambda: self.run_engine(title, operation, request, done,
+                                                   cancellable=cancellable, script=script))
             return
         self.status.set(title + "…")
         self.cancel_btn.state(["!disabled"] if cancellable else ["disabled"])
@@ -442,6 +458,7 @@ class App(ttk.Frame):
                 return
             self.nodes = result["result"]["nodes"]
             self._mode_changed(initial=True)
+            self._fill_delete_targets()
             self.status.set(f"Rekordbox : {result['result']['collection']} morceau(x) dans la Collection, "
                             f"{sum(1 for n in self.nodes if n['kind'] == 'playlist')} playlist(s).")
         self.run_engine("Lecture de la structure Rekordbox", "tree", self.base_request(), done)
@@ -592,6 +609,103 @@ class App(ttk.Frame):
             out += ["  (ignoré) " + Path(f).name for f in item["skipped_files"][:20]]
             out.append("")
         self.dialogs().showinfo("Détails des changements", "\n".join(out) or "Aucun changement.")
+
+    # ------------------------------------------------------------------ deletion (separate path)
+    def _fill_delete_targets(self):
+        self._delete_map = {}
+        for node in self.nodes:
+            if node["kind"] == "folder":
+                text = f"Dossier  ·  {node['path']}"
+            else:
+                text = f"Playlist  ·  {node['path']}  ({node['tracks']} morceau(x))"
+            self._delete_map[text] = node["id"]
+        current = self.delete_target.get()
+        self.delete_combo.configure(values=list(self._delete_map) or ["Aucune playlist dans Rekordbox"])
+        if current not in self._delete_map:
+            self.delete_target.set("")
+
+    def delete_selected(self):
+        target = self._delete_map.get(self.delete_target.get())
+        if not target:
+            if not self.nodes:
+                self.refresh_tree(quiet=True)
+            self.dialogs().showinfo("Supprimer dans Rekordbox",
+                                    "Choisis d'abord la playlist ou le dossier Rekordbox à supprimer dans la liste "
+                                    "« 03 / Supprimer ». La liste se remplit à partir de la bibliothèque Rekordbox.")
+            return
+        self.run_engine("Aperçu de la suppression", "delete_preview", self.base_request() | {"target_id": target},
+                        self._delete_previewed, script=DELETE_ENGINE)
+
+    def _delete_previewed(self, result):
+        if not result.get("ok"):
+            self.fail(result, "Suppression impossible")
+            return
+        preview = result["result"]
+        self.append(f"Aperçu de suppression : {preview['target']['path']} • {len(preview['elements'])} élément(s) • "
+                    f"{preview['totals']['tracks']} morceau(x) référencé(s) • "
+                    f"{preview['totals']['candidates']} inutilisé(s) ailleurs")
+        for text in preview["blocking"]:
+            self.append("⛔ " + text)
+        mode = DeleteDialog(self, preview).show()
+        if mode is None:
+            self.status.set("Suppression annulée : rien n'a été modifié.")
+            return
+        target = preview["target"]
+        t = preview["totals"]
+        what = ("le dossier « " + target["path"] + f" » et ses {len(preview['elements']) - 1} élément(s)"
+                if target["kind"] == "dossier" else "la playlist « " + target["path"] + " »")
+        lines = [f"Supprimer {what} de Rekordbox ?", ""]
+        if mode == "playlist_only":
+            lines += [f"• Les {t['tracks']} morceau(x) concerné(s) restent dans la Collection, avec leurs Hot Cues, "
+                      "Beatgrids et analyses."]
+        else:
+            lines += [f"• {t['candidates']} morceau(x) seront retirés de la Collection (confirmation suivante).",
+                      f"• {t['kept']} morceau(x) utilisés dans d'autres playlists restent dans la Collection."]
+        lines += ["• Aucun fichier musical n'est supprimé du disque.",
+                  "• Sauvegarde vérifiée (SHA-256) avant l'écriture, restaurable depuis « Sauvegardes ».",
+                  "", "Rekordbox doit rester fermé."]
+        if not self.dialogs().confirm("Confirmer la suppression", "\n".join(lines), "Supprimer"):
+            self.status.set("Suppression annulée : rien n'a été modifié.")
+            return
+        if mode == "cleanup_collection":
+            cues = preview.get("candidates_with_cues", 0)
+            titles = "\n".join(f"• {c['artist'] + ' - ' if c['artist'] else ''}{c['title'] or Path(c['path']).name}"
+                               for c in preview["candidates"][:40])
+            more = f"\n… et {len(preview['candidates']) - 40} autre(s)" if len(preview["candidates"]) > 40 else ""
+            if not self.dialogs().confirm(
+                    "Retirer aussi de la Collection ?",
+                    f"{t['candidates']} morceau(x) ne sont utilisés dans aucune autre playlist et seront retirés de la "
+                    f"Collection Rekordbox.\n\nConséquences : leurs Hot Cues, Memory Cues, boucles, Beatgrids et "
+                    f"analyses ne seront plus visibles dans Rekordbox ({cues} de ces morceaux ont des Hot Cues ou "
+                    "Memory Cues). Réimporter le fichier plus tard crée un nouveau morceau sans ces données : seule "
+                    "la restauration de la sauvegarde prise avant la suppression les retrouve.\n"
+                    "Les fichiers musicaux restent sur le disque.\n\n" + titles + more,
+                    "Retirer de la Collection"):
+                self.status.set("Suppression annulée : rien n'a été modifié.")
+                return
+        self.run_engine("Suppression Rekordbox", "delete_apply",
+                        self.base_request() | {"preview_id": preview["id"], "confirm": True, "mode": mode,
+                                               "confirm_collection": mode == "cleanup_collection"},
+                        self._deleted, script=DELETE_ENGINE)
+
+    def _deleted(self, result):
+        if not result.get("ok"):
+            self.fail(result, "Suppression non effectuée")
+            self.refresh_tree(quiet=True)
+            return
+        data = result["result"]
+        label = "Dossier" if data["target"]["kind"] == "dossier" else "Playlist"
+        message = (f"{label} « {data['target']['path']} » supprimé(e) et vérifié(e).\n\n"
+                   f"• {data['deleted']} élément(s) supprimé(s) dans Rekordbox\n"
+                   f"• {data['removed_from_collection']} morceau(x) retiré(s) de la Collection\n"
+                   f"• {data['kept_in_collection']} morceau(x) conservé(s) dans la Collection\n"
+                   "• Aucun fichier musical supprimé\n\n"
+                   f"Sauvegarde vérifiée : {data['backup']}")
+        self.status.set(f"{label} « {data['target']['path']} » supprimé(e) et vérifié(e).")
+        self.append(message)
+        self.delete_target.set("")
+        self.dialogs().showinfo("Suppression terminée", message)
+        self.refresh_tree(quiet=True)
 
     # ------------------------------------------------------------------ tools
     def choose_db(self):
@@ -815,6 +929,7 @@ class BackupWindow:
                 return
             self.tree.delete(*self.tree.get_children())
             labels = {"pre-sync": "Avant synchronisation", "manual": "Manuelle", "pre-repair": "Avant réparation",
+                      "pre-delete": "Avant suppression",
                       "safety-before-restore": "Sécurité avant restauration"}
             for row in result["result"]["backups"]:
                 self.rows[row["id"]] = row
@@ -847,3 +962,155 @@ class BackupWindow:
             self.owner.dialogs().showinfo("Restauration", "Sélectionne une sauvegarde.", parent=self.win)
             return
         self.owner.restore_backup_row(row, self.win, after=lambda: self.refresh() if self.win.winfo_exists() else None)
+
+
+class DeleteDialog:
+    """Detailed preview of a Rekordbox deletion and choice of mode (LBR Design System window).
+
+    Returns the chosen mode, or None. Playlist-only is the default; nothing is written here."""
+    MAX_ROWS = 3000
+
+    def __init__(self, owner, preview):
+        self.owner = owner
+        self.preview = preview
+        self.result = None
+
+    def show(self):
+        from integrated_ui import label, table
+        from studio_dialogs import StudioActions, fit_dialog, scaled, wrap_title
+        owner, preview = self.owner, self.preview
+        app = owner.root_app
+        target, t = preview["target"], preview["totals"]
+        folder = target["kind"] == "dossier"
+        win = self.win = tk.Toplevel(app)
+        win.withdraw()
+        win.title("Supprimer dans Rekordbox")
+        if app.winfo_viewable():
+            win.transient(app)
+        padding = scaled(win, 18)
+        panel = ttk.Frame(win, style="Panel.TFrame", padding=padding)
+        panel.pack(fill="both", expand=True)
+        footer = StudioActions(panel)
+        footer.pack(side="bottom", fill="x", pady=(scaled(win, 12), 0))
+        heading = ttk.Frame(panel, style="Panel.TFrame")
+        heading.pack(fill="x", pady=(0, 6))
+        colors = getattr(app, "colors", {})
+        icon = None
+        if hasattr(app, "skin"):
+            icon = app.skin.icon("warning", colors.get("red", colors.get("warn", "#d33")), scaled(win, 30))
+        icon_label = ttk.Label(heading, image=icon, style="Card.TLabel") if icon else ttk.Label(heading, style="Card.TLabel")
+        icon_label.image = icon
+        icon_label.pack(side="left", padx=(0, scaled(win, 10)))
+        leaf = target["path"].split(" / ")[-1]
+        title = ttk.Label(heading, text=f"Supprimer {'le dossier' if folder else 'la playlist'} « {leaf} » ?",
+                          style="Big.TLabel", justify="left")
+        title.pack(side="left", fill="x", expand=True)
+        reserved = icon_label.winfo_reqwidth() + scaled(win, 18)
+        wrap_title(heading, title, reserved)
+
+        parent = target["path"].rpartition(" / ")[0] or "racine de Rekordbox"
+        summary = (f"{'Dossier' if folder else 'Playlist'} Rekordbox, emplacement : {parent}. "
+                   f"{t['tracks']} morceau(x) concerné(s) sur {t['collection']} dans la Collection.")
+        if folder:
+            inside = [f"{t['playlists']} playlist(s)"] + ([f"{t['folders']} sous-dossier(s)"] if t["folders"] else [])
+            summary += " Supprimés avec lui : " + " et ".join(inside) + "."
+        label(panel, summary, "Muted.TLabel")
+        if preview["blocking"]:
+            label(panel, "SUPPRESSION IMPOSSIBLE POUR L'INSTANT", "Section.TLabel")
+            for text in preview["blocking"]:
+                label(panel, "⛔ " + text, "Danger.TLabel")
+        if preview.get("running"):
+            label(panel, "Rekordbox est ouvert : ferme-le complètement avant de confirmer.", "Danger.TLabel")
+
+        if folder and len(preview["elements"]) > 1:
+            label(panel, "ÉLÉMENTS SUPPRIMÉS AVEC LE DOSSIER", "Section.TLabel")
+            elements = table(panel, ("kind", "tracks"), ("Chemin", "Type", "Morceaux"), (420, 150, 90), True,
+                             height=min(5, len(preview["elements"])))
+            for e in preview["elements"]:
+                kind = e["kind"] + ("" if e["live"] else " (déjà supprimée dans Rekordbox)")
+                elements.insert("", "end", text=e["path"], values=(kind, e["tracks"]))
+
+        self.mode = tk.StringVar(win, value="playlist_only")
+        box = ttk.Frame(panel, style="Panel.TFrame")
+        box.pack(fill="x", pady=(8, 2))
+        label(box, "QUE FAIRE DES MORCEAUX ?", "Section.TLabel")
+        ttk.Radiobutton(box, text=f"Supprimer uniquement {'le dossier' if folder else 'la playlist'} (recommandé)",
+                        value="playlist_only", variable=self.mode, command=self._mode_changed).pack(anchor="w")
+        label(box, f"Les {t['tracks']} morceau(x) restent dans la Collection avec leurs Hot Cues, Beatgrids et "
+                   "analyses. Aucun fichier musical n'est supprimé.", "Muted.TLabel")
+        cleanup = ttk.Radiobutton(box, text="Supprimer et nettoyer la Collection", value="cleanup_collection",
+                                  variable=self.mode, command=self._mode_changed)
+        cleanup.pack(anchor="w", pady=(4, 0))
+        label(box, f"Retire aussi de la Collection les {t['candidates']} morceau(x) utilisés dans aucune autre playlist "
+                   f"({preview.get('candidates_with_cues', 0)} avec Hot Cues ou Memory Cues : ils ne seront plus "
+                   f"visibles dans Rekordbox). Les {t['kept']} morceau(x) utilisés ailleurs restent. Les fichiers "
+                   "restent sur le disque. Confirmation supplémentaire.", "Muted.TLabel")
+        if not preview["candidates"]:
+            cleanup.state(["disabled"])
+
+        label(panel, "MORCEAUX CONCERNÉS", "Section.TLabel")
+        self.tracks = table(panel, ("artist", "cues", "status"), ("Morceau", "Artiste", "Cues", "Après suppression"),
+                            (300, 180, 60, 300), True, height=6)
+        self.candidate_rows = []
+        shown = 0
+        for c in preview["candidates"]:
+            if shown >= self.MAX_ROWS:
+                break
+            iid = self.tracks.insert("", "end", text=c["title"] or Path(c["path"]).name,
+                                     values=(c["artist"], c["cues"] or "", ""))
+            self.candidate_rows.append(iid)
+            shown += 1
+        for k in preview["kept"]:
+            if shown >= self.MAX_ROWS:
+                break
+            where = ", ".join(k["used_in"]) + (f" (+{k['uses'] - len(k['used_in'])})" if k["uses"] > len(k["used_in"]) else "")
+            self.tracks.insert("", "end", text=k["title"] or Path(k["path"]).name,
+                               values=(k["artist"], k["cues"] or "", "Conservé — utilisé dans " + where))
+            shown += 1
+        hidden = len(preview["candidates"]) + len(preview["kept"]) - shown
+        notes = list(preview.get("warnings") or []) + list(preview.get("notes") or [])
+        if hidden > 0:
+            notes.append(f"{hidden} autre(s) morceau(x) non affiché(s) dans ce tableau.")
+        notes.append("Avant l'écriture : nouvelle vérification de l'aperçu, sauvegarde vérifiée (SHA-256) et journal. "
+                     "La sauvegarde reste restaurable depuis « Sauvegardes et récupération ».")
+        label(panel, "\n".join("ℹ " + n for n in notes), "Muted.TLabel")
+        self._mode_changed()
+
+        footer.add("Annuler", lambda: self.close(None))
+        self.confirm_btn = footer.add("Supprimer…", lambda: self.close(self.mode.get()), "Red.TButton")
+        if preview["blocking"]:
+            self.confirm_btn.state(["disabled"])
+        win.protocol("WM_DELETE_WINDOW", lambda: self.close(None))
+        win.bind("<Escape>", lambda event: self.close(None))
+        if hasattr(app, "theme_scope"):
+            app.theme_scope(win)
+        if hasattr(app, "color_native"):
+            app.color_native(win)
+        fit_dialog(win, app, footer, title, title_reserved=reserved, padding=padding,
+                   preferred=(900, 680), content_min=(560, 300))
+        win.deiconify()
+        try:
+            win.wait_visibility()
+            win.update_idletasks()
+            footer.layout(footer.winfo_width())
+            win.grab_set()
+        except tk.TclError:
+            if not win.winfo_exists():
+                return self.result
+        footer.buttons[0].focus_set()
+        win.wait_window()
+        return self.result
+
+    def _mode_changed(self):
+        removing = self.mode.get() == "cleanup_collection"
+        text = "Retiré de la Collection (fichier conservé)" if removing else "Reste dans la Collection"
+        for iid in self.candidate_rows:
+            self.tracks.set(iid, "status", text)
+
+    def close(self, value):
+        self.result = value
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        self.win.destroy()

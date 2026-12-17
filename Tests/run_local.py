@@ -55,6 +55,7 @@ def main():
             ('capture_guard', root / 'Performance2/test_capture_guard.py', []),
             ('rekordsync_engine', root / 'Tests/test_rekord_engine.py', []),
             ('serato_markers', root / 'Tests/test_serato_markers.py', []),
+            ('rekordsync_delete', root / 'Tests/test_rekord_delete.py', []),
         ]
         if args.gui:
             jobs += [
