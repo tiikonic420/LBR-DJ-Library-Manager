@@ -146,4 +146,4 @@ $ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 "$ZipHash  $Slug.zip" | Set-Content -Encoding ascii "$Zip.sha256"
 Write-Host "Archive : $Zip"
 Write-Host "SHA-256 : $ZipHash"
-Write-Host 'Version de test (Beta) : validation Windows et Rekordbox réelle par le Product Owner encore requise.'
+Write-Host 'Release Candidate (non stable) : validation Windows et Rekordbox réelle par le Product Owner encore requise.'

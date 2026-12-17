@@ -13,7 +13,7 @@ le devient seulement après ta validation.
    rapport de livraison et dans le fichier `.sha256` livré à côté du ZIP) :
 
    ```powershell
-   Get-FileHash .\LBR_DJ_Library_Manager_PERFORMANCE_3_0_RC1_Windows_x64.zip -Algorithm SHA256
+   Get-FileHash .\LBR_DJ_Library_Manager_PERFORMANCE_3.0_RC1_Windows_x64.zip -Algorithm SHA256
    ```
 
 3. Propriétés de `LBR_DJ_Library_Manager.exe` → *Détails* : version 3.0.0.4.
