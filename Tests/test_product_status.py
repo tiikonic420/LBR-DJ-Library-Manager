@@ -104,14 +104,49 @@ class TableSort(unittest.TestCase):
             rows = [{"created": D.human_date(c), "_sort_created": c, "size": D.human_size(s), "_sort_size": s, "_id": n}
                     for n, (c, s) in enumerate([("2026-01-31T10:00:00", 2 * 1024 ** 3), ("2025-12-01T09:00:00", 900),
                                                 ("2026-12-02T08:00:00", 50 * 1024 ** 2)])]
+            def finish():
+                while table._job:
+                    root.update()
             table.load(rows, key=lambda r: r["_id"])
-            root.update()
+            finish()
+            table.tree.selection_set(("2",))
+            table.tree.focus("2")
             table.sort("size")
+            finish()
             self.assertEqual(table.tree.get_children(), ("1", "2", "0"))
+            self.assertEqual(table.tree.selection(), ("2",))          # selection kept by the sort
             table.sort("created")
+            finish()
             self.assertEqual(table.tree.get_children(), ("1", "0", "2"))
             table.sort("created")
+            finish()
             self.assertEqual(table.tree.get_children(), ("2", "0", "1"))
+            # Zebra striping follows the new order.
+            self.assertEqual([("odd" in table.tree.item(i, "tags")) for i in table.tree.get_children()], [False, True, False])
+        finally:
+            root.destroy()
+
+    def test_large_sort_keeps_the_interface_responsive(self):
+        import tkinter as tk
+        import lbr_design as D
+        root = tk.Tk()
+        try:
+            table = D.DataTable(root, [("t", "Titre", 120), ("b", "BPM", 60)])
+            table.pack()
+            table.load([{"t": f"Titre {i}", "b": 80 + (i * 37) % 90} for i in range(30000)], key=lambda r: r["t"])
+            while table._job:
+                root.update()
+            beats = []
+            start = time.perf_counter()
+            table.sort("b")
+            while table._job:
+                beats.append(time.perf_counter())
+                root.update()
+            gaps = [b - a for a, b in zip([start] + beats, beats)]
+            self.assertEqual(len(table.tree.get_children()), 30000)
+            values = [int(table.tree.set(i, "b")) for i in table.tree.get_children()]
+            self.assertEqual(values, sorted(values))
+            self.assertLess(max(gaps), 0.5, "le tri ne doit pas geler l'interface")
         finally:
             root.destroy()
 

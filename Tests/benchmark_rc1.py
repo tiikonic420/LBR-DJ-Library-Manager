@@ -191,13 +191,23 @@ def one_size(tracks: int) -> dict:
     R["table_load_max_ui_gap_ms"] = round(max(gaps), 1) if gaps else None
     R["table_rows"] = len(table.tree.get_children())
     M["table_loaded"] = memory_mb()
-    sorts = {}
+    sorts, sort_gaps = {}, {}
     for column in ("b", "t", "s"):
         t = time.perf_counter()
+        last, worst = t, 0.0
         table.sort(column)
         app.update()
+        while table._job:                       # sorted rows are re-inserted in chunks
+            now = time.perf_counter()
+            worst, last = max(worst, now - last), now
+            app.update()
+            time.sleep(0.001)
+        worst = max(worst, time.perf_counter() - last)
         sorts[column] = round(time.perf_counter() - t, 3)
+        sort_gaps[column] = round(worst * 1000, 1)
     R["table_sort_s"] = {"bpm_numeric": sorts["b"], "title_text": sorts["t"], "size_formatted": sorts["s"]}
+    R["table_sort_max_ui_gap_ms"] = {"bpm_numeric": sort_gaps["b"], "title_text": sort_gaps["t"],
+                                     "size_formatted": sort_gaps["s"]}
     host.destroy()
     del rows, table
     gc.collect()

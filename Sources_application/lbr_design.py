@@ -476,11 +476,20 @@ class DataTable(ttk.Frame):
             except ValueError:
                 return (1, 0, text.casefold())
         ordered = sorted(self._order, key=sort_key, reverse=reverse)
-        for index, (iid, _) in enumerate(ordered):
-            self.tree.move(iid, "", index)
-            tags = [t for t in self.tree.item(iid, "tags") if t != "odd"]
-            self.tree.item(iid, tags=tags + (["odd"] if index % 2 else []))
+        # RC1: re-insert in chunks (as ``load``) instead of two Tk calls per row: a 100 000-row
+        # sort no longer freezes the window. Selection and focus are restored afterwards.
+        selection, focus = self.tree.selection(), self.tree.focus()
         self._order = ordered
+        self.tree.delete(*self.tree.get_children())
+
+        def restore():
+            alive = [i for i in selection if self.tree.exists(i)]
+            if alive:
+                self.tree.selection_set(alive)
+            if focus and self.tree.exists(focus):
+                self.tree.focus(focus)
+                self.tree.see(focus)
+        self._insert_from(0, restore)
         for k, title, *_ in self.columns:
             column = "#0" if self.tree_mode and k == self.keys[0] else k
             self.tree.heading(column, text=title + ((" ▼" if reverse else " ▲") if k == key else ""))
