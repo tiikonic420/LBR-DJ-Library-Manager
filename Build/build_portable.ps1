@@ -67,6 +67,20 @@ Copy-Tree $BaseLib (Join-Path $Runtime 'Lib') @('site-packages', 'test', 'idleli
 foreach ($Name in @('DLLs', 'tcl')) { Copy-Tree (Join-Path $Base $Name) (Join-Path $Runtime $Name) }
 Copy-Tree $Site (Join-Path $Runtime 'Lib\site-packages') (@('pip', '_distutils_hack', 'setuptools', 'pkg_resources' | ForEach-Object { Join-Path $Site $_ }) + @('pip-*.dist-info', 'setuptools-*.dist-info')) @('distutils-precedence.pth')
 Copy-Tree (Join-Path $Root 'Sources_application') $App
+# Packages installed from a local archive record its absolute build path (PEP 610):
+# drop that record from the delivered runtime, so no build-machine path is shipped.
+# The archive itself is identified by its SHA-256 in VERSIONS.json.
+Get-ChildItem (Join-Path $Runtime 'Lib\site-packages') -Directory -Filter '*.dist-info' | ForEach-Object {
+    $Direct = Join-Path $_.FullName 'direct_url.json'
+    if ((Test-Path $Direct) -and ((Get-Content $Direct -Raw) -match '"url":\s*"file:')) {
+        Remove-Item $Direct -Force
+        $Record = Join-Path $_.FullName 'RECORD'
+        if (Test-Path $Record) {
+            $Lines = Get-Content $Record | Where-Object { $_ -notmatch '/direct_url\.json,' }
+            [IO.File]::WriteAllLines($Record, [string[]]$Lines, (New-Object Text.UTF8Encoding($false)))
+        }
+    }
+}
 Get-ChildItem $App -Filter '*.marker' | Remove-Item -Force
 
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -103,7 +117,7 @@ try {
 
 # Self-checks must leave no bytecode in the delivered tree.
 Get-ChildItem $Payload -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
-$Freeze = & $Python -m pip freeze --all
+$Freeze = & $Python -m pip freeze --all | ForEach-Object { $_ -replace '@ file:///\S*/Licences/', '@ Licences/' }
 $Freeze | Set-Content -Encoding utf8 (Join-Path $Payload 'DEPENDANCES_INSTALLEES.txt')
 $Commit = try { (& git -C $Root rev-parse HEAD) } catch { "" }
 @{
