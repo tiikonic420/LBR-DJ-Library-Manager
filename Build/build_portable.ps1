@@ -76,7 +76,7 @@ if (-not (Test-Path -LiteralPath $Compiler)) { throw 'Compilateur .NET Framework
 if ($LASTEXITCODE -ne 0) { throw 'Compilation du lanceur x64 échouée.' }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Payload 'Documentation') | Out-Null
-foreach ($Doc in @('GUIDE_UTILISATEUR.md', 'REKORDSYNC_ENGINE6.md', 'PERFORMANCE3_RAPPORT.md', 'CHANGELOG_PERFORMANCE3.md', 'ARCHITECTURE.md')) {
+foreach ($Doc in @('GUIDE_UTILISATEUR.md', 'ANALYSE_HOT_CUES_BETA2.md', 'REKORDSYNC_ENGINE6.md', 'PERFORMANCE3_RAPPORT.md', 'CHANGELOG_PERFORMANCE3.md', 'ARCHITECTURE.md')) {
     $From = Join-Path $Root "Documentation\$Doc"
     if (Test-Path $From) { Copy-Item $From (Join-Path $Payload 'Documentation') }
 }

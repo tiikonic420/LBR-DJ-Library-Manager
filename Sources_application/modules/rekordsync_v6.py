@@ -173,6 +173,7 @@ class App(ttk.Frame):
 
         tools = ttk.Frame(self, style="Card.TFrame", padding=12); tools.pack(fill="x")
         actions(tools, [("Diagnostic et réparation", self.diagnose),
+                        ("Rapport Hot Cues", self.cue_report),
                         ("Sauvegardes et restauration", self.open_backups),
                         ("Tester la compatibilité", self.qualify),
                         ("Bibliothèque Rekordbox…", self.choose_db),
@@ -525,15 +526,34 @@ class App(ttk.Frame):
                   "Aucun fichier musical n'est supprimé.", "", "Rekordbox doit rester fermé."]
         if not self.dialogs().confirm("Confirmer la synchronisation", "\n".join(lines), "Synchroniser"):
             return
+        copies = preview.get("prepared_copies") or []
+        if copies:
+            listing = "\n".join(f"• {Path(c['source']).name}  ←  copie de {c['existing']} "
+                                f"({c['hot']} Hot Cue(s), {c['memory']} mémoire(s))" for c in copies[:20])
+            more = f"\n… et {len(copies) - 20} autre(s)" if len(copies) > 20 else ""
+            if not self.dialogs().confirm(
+                    "Copies de morceaux préparés",
+                    f"{len(copies)} fichier(s) du dossier source sont des COPIES (même nom, même taille) de morceaux "
+                    "déjà préparés situés ailleurs dans la Collection. Ce ne sont pas les mêmes fichiers : ils seront "
+                    "importés comme nouveaux morceaux, SANS Hot Cues, boucles ni grille.\n\n" + listing + more +
+                    "\n\nPour utiliser les morceaux préparés, choisis comme source le dossier où ils se trouvent "
+                    "réellement. Importer quand même ces copies ?", "Importer les copies"):
+                return
         removals = preview.get("collection_removals") or []
+        kept = preview.get("collection_kept_prepared") or []
+        if kept:
+            self.append(f"ℹ {len(kept)} morceau(x) préparé(s) (Hot Cues, boucles) ne sont plus dans les playlists "
+                        "synchronisées mais restent dans la Collection : RekordSync ne retire jamais un morceau préparé.")
         if removals:
             titles = "\n".join(f"• {r['artist'] + ' - ' if r['artist'] else ''}{r['title']}" for r in removals[:40])
             more = f"\n… et {len(removals) - 40} autre(s)" if len(removals) > 40 else ""
             if not self.dialogs().confirm(
                     "Retrait de la Collection",
-                    f"{len(removals)} morceau(x) ne sont plus utilisés dans aucune playlist et seront retirés "
-                    "de la Collection Rekordbox (leurs Hot Cues et analyses ne seront plus visibles dans Rekordbox).\n"
-                    "Les fichiers musicaux restent sur le disque.\n\n" + titles + more,
+                    f"{len(removals)} morceau(x) sans Hot Cue ni boucle ne sont plus utilisés dans aucune playlist et "
+                    "seront retirés de la Collection Rekordbox (leur analyse automatique sera refaite s'ils sont "
+                    "réimportés). Les fichiers musicaux restent sur le disque.\n"
+                    + (f"{len(kept)} morceau(x) préparé(s) sont conservés dans la Collection.\n" if kept else "")
+                    + "\n" + titles + more,
                     "Retirer de la Collection"):
                 return
         self.run_engine("Synchronisation Rekordbox", "apply", self.base_request() | {"preview_id": preview["id"]},
@@ -635,6 +655,16 @@ class App(ttk.Frame):
                                     f"Bibliothèque déclarée : {v.get('library_declared') or '—'}\n"
                                     f"pyrekordbox {v.get('pyrekordbox')} • rbsync {v.get('rbsync')}")
         self.run_engine("Test de compatibilité sur copie", "qualify", self.base_request(), done)
+
+    def cue_report(self):
+        def done(result):
+            if not result.get("ok"):
+                self.fail(result, "Rapport Hot Cues")
+                return
+            data = result["result"]
+            self.append(data["text"])
+            self.dialogs().showinfo("Rapport Hot Cues", data["text"] + "\n\nRapport enregistré : " + data["file"])
+        self.run_engine("Rapport Hot Cues (lecture seule)", "cue_report", self.base_request(), done)
 
     def diagnose(self):
         def done(result):
@@ -815,9 +845,29 @@ class BackupWindow:
             self.owner.dialogs().showerror("Restauration impossible", "Cette sauvegarde est incomplète ou corrompue.",
                                            parent=self.win)
             return
+        self.owner.run_engine("Impact de la restauration", "restore_preview", self.owner.base_request() | {
+            "backup_id": row["id"]}, lambda r: self._confirm_restore(row, r))
+
+    def _confirm_restore(self, row, impact):
+        if not self.win.winfo_exists():
+            return
+        if not impact.get("ok"):
+            self.owner.fail(impact, "Restauration")
+            return
+        data = impact["result"]
+        lost = data["would_lose"]
+        touched = sum(lost.values())
+        impact_text = ("Aucun Hot Cue, boucle ni préparation ne serait perdu."
+                       if not touched else
+                       f"ATTENTION : {touched} morceau(x) préparé(s) perdraient {data['cues_lost']} cue(s) posés ou "
+                       "modifiés dans Rekordbox APRÈS cette sauvegarde :\n"
+                       + "\n".join(f"• {i['title'] or Path(i['path']).name} : {i['cues_before']} → {i['cues_after']}"
+                                   for i in data["items"][:15]))
+        if data.get("tracks_added_since"):
+            impact_text += f"\n{data['tracks_added_since']} morceau(x) ajouté(s) depuis disparaîtraient de la Collection."
         message = (f"Restaurer la sauvegarde du {row['created'].replace('T', ' ')} ?\n\n"
                    "La bibliothèque Rekordbox actuelle sera remplacée par cette sauvegarde après vérification SHA-256. "
-                   "Une copie de sécurité de l'état actuel est créée d'abord. Rekordbox doit être fermé.")
+                   "Une copie de sécurité de l'état actuel est créée d'abord. Rekordbox doit être fermé.\n\n" + impact_text)
         if not self.owner.dialogs().confirm("Restaurer une sauvegarde", message, "Restaurer", parent=self.win):
             return
         divergent = not row["consistent"]

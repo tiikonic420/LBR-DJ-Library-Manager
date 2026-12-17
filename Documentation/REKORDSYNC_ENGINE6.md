@@ -167,3 +167,14 @@ The fix from the rbsync entry point is kept: on Windows with rbsync 0.2.0 only, 
 - `Tests/benchmark_rekordsync.py`: reproducible benchmark (`--tracks`, `--playlists`, `--out`).
 
 These are synthetic tests. They do not replace validation on a real Rekordbox 7.3 library on the test PC.
+
+## 11. Moteur 6.1 (Beta 2) — conservation des préparations
+
+- `Track` porte les compteurs de préparation : Hot Cues (`djmdCue.Kind > 0`), mémoires (`Kind = 0`), boucles (`OutMsec > InMsec`), `contentCue.rb_cue_count`, références de banques de Hot Cues, `AnalysisDataPath` et UUID (`preparation_counts`, requêtes groupées).
+- Choix entre doublons : score `max(djmdCue, contentCue) + banques`, puis la présence d'une analyse.
+- `link_physical_aliases` : un fichier source absent de l'index texte, mais identique physiquement (`os.path.samefile`) à une entrée de même nom, reprend la clé de cette entrée. Une copie (même nom et même taille, mais un autre fichier) d'un morceau préparé est signalée dans `prepared_copies`.
+- `collection_removal_candidates` exclut les morceaux préparés (listés dans `collection_kept_prepared`).
+- `ContentImporter` : seule l'unicité des chemins des entrées **actives** est contrôlée.
+- `verify_after` compare aussi, pour chaque morceau existant, `Track.preparation()`, et la taille et la date des fichiers ANLZ des morceaux concernés (`anlz_snapshot`).
+- Opérations en lecture seule : `restore_preview` (impact d'une restauration sur les préparations, calculé sur une copie temporaire de la sauvegarde, jamais sur la sauvegarde elle-même) et `cue_report` (classement : réduit, réimporté, marqué supprimé, retiré ; plus les orphelins et les préparations bloquées sur des entrées supprimées). Le rapport est écrit dans `home()/reports`.
+- Tests : `Tests/test_rekordsync_hotcues.py`. Analyse détaillée : ANALYSE_HOT_CUES_BETA2.md.

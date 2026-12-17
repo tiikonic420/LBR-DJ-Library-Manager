@@ -38,6 +38,31 @@ Ce que RekordSync ne fait jamais : réimporter un morceau déjà présent, modif
 
 **Tester la compatibilité.** Effectue une synchronisation complète sur une *copie* temporaire de la bibliothèque. Utile après une mise à jour majeure de Rekordbox ; la bibliothèque réelle n'est pas modifiée.
 
+**Hot Cues et préparations (Beta 2).** RekordSync ne modifie jamais les Hot Cues, mémoires, boucles, banques de Hot Cues, grilles (fichiers ANLZ) ni l'identité des morceaux existants. Il le vérifie morceau par morceau après chaque synchronisation : un écart bloque le résultat et la sauvegarde vérifiée reste disponible.
+
+- Un morceau présent plusieurs fois dans la Collection est toujours placé dans les playlists sous sa copie la plus préparée.
+- Un fichier déjà présent sous un autre chemin (dossier lié, lecteur réseau) est reconnu : il n'est pas réimporté.
+- Si le dossier source contient des **copies** de morceaux préparés (même nom, même taille, mais d'autres fichiers), une confirmation dédiée l'annonce. Ces copies arriveraient sans Hot Cues. Choisis plutôt comme source le dossier où se trouvent les morceaux préparés.
+- Le retrait de la Collection ne retire jamais un morceau préparé.
+- Avant une restauration, la fenêtre indique les Hot Cues posés après la sauvegarde qui disparaîtraient.
+
+**Rapport Hot Cues.** Le bouton *Rapport Hot Cues* lit la bibliothèque sans la modifier et la compare à la dernière sauvegarde cohérente. Il distingue :
+- une perte sur le **même morceau** : modification dans Rekordbox ou restauration ;
+- un **réimport avec une nouvelle identité** : morceau retiré puis réimporté, cas normal après une reconstruction de Collection volontairement supprimée ;
+- les morceaux retirés de la Collection ;
+- les préparations restées sur des entrées supprimées.
+
+Le rapport est enregistré dans `%APPDATA%\LBR-DJ-Library-Manager\rekordsync6\reports`.
+
+**Protocole d'essai Hot Cues conseillé (bibliothèque de test uniquement).**
+
+1. Dans Rekordbox, prépare 5 morceaux : Hot Cues A à C, une boucle, une grille ajustée. Ferme Rekordbox.
+2. Dans RekordSync, *Sauvegardes et restauration* → *Créer une sauvegarde*.
+3. Synchronise un dossier contenant ces morceaux : vers une playlist existante, puis vers un nouveau dossier, puis relance (synchronisation multiple).
+4. Lance *Rapport Hot Cues* : la ligne « Même morceau, moins de cues » doit être à 0.
+5. Ouvre Rekordbox et vérifie les Hot Cues, boucles et grilles des 5 morceaux dans chaque playlist.
+6. En cas d'écart, envoie le fichier du rapport (`hotcues-….txt`). Il ne contient que des titres, des chemins et des compteurs.
+
 **Dossier des M3U8.** Une M3U8 par playlist source est écrite, utile pour Serato ou d'autres logiciels.
 
 ## V4.1 — sécurité

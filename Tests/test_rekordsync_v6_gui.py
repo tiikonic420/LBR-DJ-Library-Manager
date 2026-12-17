@@ -56,7 +56,9 @@ class RekordSyncGui(unittest.TestCase):
         from LBR_DJ_Library_Manager_FINAL import LBRManager
         import studio_dialogs
         answers = []
-        self.enterContext(patch.object(studio_dialogs.StudioDialogs, "confirm", lambda *a, **k: True))
+        confirms = []
+        self.enterContext(patch.object(studio_dialogs.StudioDialogs, "confirm",
+                                       lambda self_, title, message, *a, **k: confirms.append((title, message)) or True))
         self.enterContext(patch.object(studio_dialogs.StudioDialogs, "show",
                                        lambda self_, title, message, **k: answers.append((title, message))))
         app = LBRManager()
@@ -81,6 +83,24 @@ class RekordSyncGui(unittest.TestCase):
         self.assertTrue(self.pump(app, lambda: any(t == "Synchronisation terminée" for t, _ in answers)
                                   and not app.hub.busy), answers)
         self.assertEqual(page.tree.set("AFRO", "state"), "OK — synchronisée")
+        # Beta 2: read-only Hot Cue report from the tools bar
+        page.cue_report()
+        self.assertTrue(self.pump(app, lambda: any(t == "Rapport Hot Cues" for t, _ in answers) and not app.hub.busy),
+                        answers)
+        report = [m for t, m in answers if t == "Rapport Hot Cues"][0]
+        self.assertIn("RAPPORT HOT CUES", report)
+        # Beta 2: a restore first shows its impact on preparations
+        from rekordsync_v6 import BackupWindow
+        window = BackupWindow(page)
+        self.assertTrue(self.pump(app, lambda: bool(window.tree.get_children()) and not app.hub.busy))
+        window.tree.selection_set(window.tree.get_children()[0])
+        window.restore()
+        self.assertTrue(self.pump(app, lambda: any(t == "Restaurer une sauvegarde" for t, _ in confirms)
+                                  and not app.hub.busy), confirms)
+        impact = [m for t, m in confirms if t == "Restaurer une sauvegarde"][0]
+        self.assertIn("Aucun Hot Cue", impact)
+        self.assertIn("ajouté(s) depuis disparaîtraient", impact)
+        window.win.destroy()
         if self.shot:
             self.pump(app, lambda: False, timeout=1.5)
             from PIL import ImageGrab

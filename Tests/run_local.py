@@ -54,6 +54,7 @@ def main():
             ('historical_invariants', root / 'Performance2/test_p2.py', []),
             ('capture_guard', root / 'Performance2/test_capture_guard.py', []),
             ('rekordsync_engine', root / 'Tests/test_rekord_engine.py', []),
+            ('rekordsync_hotcues', root / 'Tests/test_rekordsync_hotcues.py', []),
         ]
         if args.gui:
             jobs += [
