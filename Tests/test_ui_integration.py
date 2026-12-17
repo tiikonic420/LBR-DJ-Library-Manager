@@ -248,12 +248,23 @@ try:
     app.show_page("Serato")
     pump(lambda: not app.hub.busy, 10)
     force = getattr(serato, "force_markers_button", None)
-    check("serato_force_markers_button", force is not None and str(force.cget("text")) == "Forcer le transfert des marqueurs")
+    check("serato_force_markers_button", force is not None and str(force.cget("text")).replace("\n", " ") == "Forcer le transfert des marqueurs")
     if force is not None:
         pump(lambda: force.winfo_ismapped(), 5)
         flow = force.master
         check("serato_force_markers_visible", force.winfo_ismapped() and force.winfo_x() + force.winfo_width() <= flow.winfo_width()
               and force.winfo_width() >= force.winfo_reqwidth())
+        # Narrow row (large scale, small screen): the label goes on two lines instead of being cut.
+        real_width = flow.winfo_width
+        force.configure(text="Forcer le transfert des marqueurs")
+        app.update_idletasks()
+        narrow = force.winfo_reqwidth() - 1
+        flow.winfo_width = lambda: narrow
+        force._lbr_fit()
+        check("serato_force_markers_two_lines_when_narrow", "\n" in str(force.cget("text")))
+        flow.winfo_width = real_width
+        force._lbr_fit()
+        app.update()
         check("serato_force_markers_coordinated", getattr(type(serato).force_markers, "__wrapped__", None) is not None)
         check("serato_crate_rewrite_kept", any(str(w.cget("text")) == "Réécrire" for w in walk(serato) if w.winfo_class() == "TButton"))
     rekord = app.ensure_module("RekordSync")

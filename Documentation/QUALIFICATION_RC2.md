@@ -29,7 +29,17 @@ test n'a été supprimé ni affaibli.
 Voir le rapport de livraison RC2 : 27 suites réussies au build (sinon aucun paquet n'est
 produit), CI GitHub, analyse antivirus et SHA-256.
 
-## 4. Limites
+## 4. Incident de qualification
+
+Premier build RC2 réussi localement (27/27), mais CI GitHub en échec sur
+`ui_integration_200` : à l'échelle 200 % sur l'écran de 1024 px de la machine GitHub, le
+nouveau bouton (478 px de large, contre 217 à 228 px pour ses voisins) était coupé. Défaut
+réel d'affichage, corrigé : sur une rangée trop étroite, le libellé passe sur deux lignes
+(« Forcer le transfert / des marqueurs ») ; le choix ne dépend que de la largeur de la rangée.
+Nouveau contrôle `serato_force_markers_two_lines_when_narrow` ; le contrôle « bouton visible
+et non coupé » est inchangé.
+
+## 5. Limites
 
 - Le comportement de Serato DJ Pro (priorité de `Serato Markers_`) vient de la documentation
   publique de rétro-ingénierie (serato-tags) et de l'émulation de Mixxx, pas de Serato.

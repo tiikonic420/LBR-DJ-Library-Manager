@@ -210,7 +210,24 @@ def add_button(app):
     anchor = find(app)
     if anchor is None:
         return None
-    button = ttk.Button(anchor.master, text=FORCE_TITLE, command=app.force_markers, style="Purple.TButton")
+    flow = anchor.master
+    button = ttk.Button(flow, text=FORCE_TITLE, command=app.force_markers, style="Purple.TButton")
     app.force_markers_button = button
-    anchor.master.after_idle(getattr(anchor.master, "reflow", lambda: None))
+    two_lines = FORCE_TITLE.replace(" transfert ", " transfert\n", 1)
+
+    single = {"width": button.winfo_reqwidth()}
+
+    def fit(event=None):
+        # Long label: on a narrow row (large Windows scale, small screen) it goes on two lines
+        # instead of being cut. Depends on the row width only, so it cannot loop.
+        if str(button.cget("text")) == FORCE_TITLE:
+            single["width"] = button.winfo_reqwidth()      # follows scale and theme changes
+        width = flow.winfo_width()
+        text = FORCE_TITLE if width <= 1 or single["width"] <= width else two_lines
+        if str(button.cget("text")) != text:
+            button.configure(text=text)
+    button._lbr_fit = fit
+    flow.bind("<Configure>", fit, add="+")
+    flow.after_idle(fit)
+    flow.after_idle(getattr(flow, "reflow", lambda: None))
     return button
