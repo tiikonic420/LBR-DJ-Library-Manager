@@ -1,5 +1,47 @@
 # Guide des nouvelles fonctions
 
+## PERFORMANCE 3.0 RC1 — version candidate
+
+> Release Candidate : à valider sur le PC de test avant toute publication stable, jamais
+> directement sur la bibliothèque professionnelle.
+
+**LBR RekordSync 6.0 — Adaptive Engine.** C'est le nom officiel du moteur de
+synchronisation Rekordbox (anciennement « RekordSync 6 » / « Engine 6 »). Seul le nom
+change : moteur, emplacements des sauvegardes et préférences sont identiques. L'en-tête du
+module affiche discrètement « LBR Adaptive Engine ». rbsync, pyrekordbox, SQLAlchemy et
+SQLCipher restent des composants tiers crédités dans *Paramètres → À propos*.
+
+**Accueil → État des modules.** Pour chaque module : nom, version, moteur, statut,
+validation et éventuel problème de compatibilité. Le statut d'un moteur est distinct de
+celui du logiciel : PERFORMANCE 3.0 reste *Release Candidate* jusqu'à ta validation de la
+RC1. LBR RekordSync n'affiche *FINAL* que dans un paquet dont la qualification complète a
+réussi au moment du build ; sinon *Qualification finale en attente*. Rien n'y est
+présenté comme validé sans l'avoir été (*validation Product Owner à confirmer* le cas
+échéant).
+
+**Supprimer des sauvegardes** (*Sauvegardes et récupération*).
+
+1. Sélectionner une ou plusieurs sauvegardes (*Ctrl* ou *Maj* + clic). Sous le tableau :
+   nombre sélectionné et espace disque estimé.
+2. *Supprimer la sélection…* : chaque sauvegarde est contrôlée (emplacement autorisé,
+   nom et structure attendus, aucun lien symbolique ni jonction, aucune opération
+   interrompue, restauration ou transaction non résolue qui en dépend). La confirmation
+   liste ce qui sera supprimé, l'espace libéré et les sauvegardes refusées avec leur
+   raison.
+3. Si c'est la dernière sauvegarde d'un module, un second avertissement le signale.
+4. Le résultat indique les sauvegardes supprimées, l'espace libéré et tout échec. Une
+   suppression partielle n'est jamais présentée comme réussie : le dossier restant
+   apparaît en *Suppression inachevée* et peut être supprimé à nouveau. Le tableau et
+   les indicateurs se mettent à jour ; chaque suppression est inscrite dans le journal
+   `backup_deletions.jsonl` et dans l'*Historique des tâches*.
+
+Jamais supprimés : fichiers musicaux, bases Rekordbox ou Serato actives, dossiers hors des
+emplacements de sauvegarde. Une suppression ne peut pas démarrer pendant une autre tâche
+(sauvegarde, restauration, synchronisation) : elle attend que la tâche en cours se
+termine. Une sauvegarde supprimée ne peut plus être restaurée.
+
+**Tris.** Les colonnes *Date*, *Taille* et *Volume* se trient désormais par valeur réelle
+(chronologique, octets) et non plus comme du texte.
 ## PERFORMANCE 3.0 Beta 2 — interface intégrée
 
 > Version Beta : à essayer sur le PC de test, jamais directement sur la bibliothèque professionnelle.
@@ -50,7 +92,7 @@ VALIDATION_SERATO.md.
 écrans et aux écrans secondaires. *Paramètres → Apparence et affichage* indique
 l'échelle détectée.
 
-## PERFORMANCE 3.0 — RekordSync 6
+## PERFORMANCE 3.0 — LBR RekordSync 6.0 — Adaptive Engine
 
 > Version Beta : à essayer sur le PC de test, avec une sauvegarde native Rekordbox, avant tout usage sur la bibliothèque professionnelle.
 

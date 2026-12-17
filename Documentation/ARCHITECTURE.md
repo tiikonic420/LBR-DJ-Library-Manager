@@ -36,15 +36,25 @@ Le diagnostic n'appelle que Python pour version/métadonnées puis rbsync --help
 
 Le test différentiel AST des moteurs utilise désormais la vraie source FINAL pour RekordSync : la référence RC2 antérieure ne contient pas son correctif validé. Les autres comparaisons gardent les références historiques. Le test d'invariant retire précisément le crochet de finalisation ajouté à TaskHub avant de vérifier l'identité de son ancien code. La surcouche du gestionnaire a des tests d'intégration dédiés. Les anciens tests non adaptés qui comparent toutes les différences au RC2 initial sont conservés dans l'audit initial ; ils ne définissent pas l'identité de FINAL.
 
-## PERFORMANCE 3.0 — RekordSync 6
+## PERFORMANCE 3.0 — LBR RekordSync 6.0 — Adaptive Engine
+
+Nom officiel depuis la RC1 (anciennement « RekordSync 6 » / « Engine 6 ») ; seul l'affichage change. `rekord_engine.py` (`ENGINE_VERSION = 6.0.0`), ses chemins (`rekordsync6`, `rekordsync6-backups`) et ses préférences sont inchangés ; son empreinte est vérifiée par les tests.
 
 - `rekord_engine.py` : moteur autonome (processus séparé, événements JSON). Analyse, application transactionnelle, sauvegardes, journal, diagnostic, Smart Library Repair, qualification sur copie. Détails : REKORDSYNC_ENGINE6.md.
 - `modules/rekordsync_v6.py` : page LBR (Tk/ttk, styles LBR, StudioDialogs). Elle lance le moteur via `EngineCall`, ne bloque jamais le thread graphique et respecte le coordinateur TaskHub (réessai si occupé, livraison différée des résultats).
 - `LBR_DJ_Library_Manager_FINAL.py` remplace l'entrée `ENGINES['RekordSync']` par `rekordsync_v6` hors mode pilote Alpha ; `prepare_module` reconnaît `ENGINE6` et n'enveloppe pas ce module dans les anciens adaptateurs RekordSync (ses protections sont dans le moteur).
 - L'ancien `rekordsync_v5_0_6.py` reste dans les sources, identique à la référence.
 
-## Distribution
+## PERFORMANCE 3.0 RC1 — identité, état des modules, suppression des sauvegardes
 
+- `product_status.py` : source unique des noms, versions, moteurs, statuts, validations et problèmes de compatibilité des modules, du statut du logiciel (*Release Candidate*), de la version du lanceur (3.0.0.4) et des crédits tiers. Utilisé par l'accueil (*État des modules*), *Paramètres → À propos*, la page LBR RekordSync et le rapport de diagnostic. Le statut *FINAL* de LBR RekordSync n'est affiché que si `VERSIONS.json` du paquet porte `tests = passed` et `rekordsync_qualification = confirmed`, champs écrits par `build_portable.ps1` uniquement quand toutes les suites ont réussi (jamais avec `-SkipTests`).
+- `diagnostics.py` est un fichier historique figé (son libellé « 4.0 RC2 » est conservé sous `application_historique`) : le gestionnaire complète son rapport avec `product_status.report()` au lieu de le modifier.
+- `backup_deletion.py` : suppression manuelle des sauvegardes de tous les modules (LBR RekordSync, magasin commun `BackupStore`, archives Serato `LBR_Backups`). Contrôles avant aperçu et de nouveau juste avant chaque suppression, sous le verrou du magasin : source connue, racine existante et non liée, nom conforme au format du module, dossier exactement `racine/nom`, chemin résolu identique (aucun lien symbolique, aucune jonction, aucun point de reparse à l'intérieur), aucun emplacement protégé (racines musicales, dossier `_Serato_`, dossiers des bases Rekordbox) égal ou inclus, aucune dépendance d'une opération non résolue (journal LBR RekordSync en cours / restauration, journal propre de la sauvegarde non soldé, instantané du magasin encore « préparé »). La suppression renomme d'abord le dossier (`.lbr-suppression`) : une sauvegarde partiellement supprimée n'apparaît jamais comme valide, elle est listée *Suppression inachevée* et peut être finie. Résultat honnête (`complete` faux au moindre échec), journal `backup_deletions.jsonl` (fsync).
+- `reliability.BackupStore.restore` marque désormais *terminé* l'instantané de sécurité « Avant restauration » après une restauration réussie ; un instantané resté « préparé » signifie donc une restauration interrompue et reste protégé. Les instantanés de sécurité créés avant la RC1 sont reconnus soldés quand la sauvegarde restaurée a tous ses fichiers à l'état « restored ».
+- `lbr_design.DataTable.sort` accepte une valeur de tri cachée `_sort_<colonne>` (taille en octets, date ISO) pour les colonnes affichées sous forme lisible.
+- Benchmarks : `Tests/benchmark_rc1.py` (20 000 / 50 000 / 100 000 pistes fictives, un processus neuf par mesure). Voir PERFORMANCE_RC1.md.
+
+## Distribution
 PERFORMANCE 3.0 : `Build/build_portable.ps1` produit le portable x64 (runtime privé, lanceur `Launcher.cs` recompilé en UTF-8, autocontrôles sur profil isolé, ZIP et SHA-256). Les paragraphes ci-dessous décrivent la chaîne historique.
 
 Le build Windows prépare un runtime privé Python 3.13 depuis un venv isolé, copie les sources, réutilise le lanceur natif vérifié et exécute les contrôles d'import/CLI. Les sources C/RC du lanceur et NSIS sont fournies. L'installateur candidat est configuré dans un répertoire et des clés/raccourcis distincts de la version stable. Aucun nouveau Setup d'application n'a été compilé ou exécuté dans cet environnement.

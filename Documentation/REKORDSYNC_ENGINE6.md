@@ -1,4 +1,6 @@
-# RekordSync Engine 6: technical documentation
+# LBR RekordSync 6.0 — Adaptive Engine: technical documentation
+
+> Official name since PERFORMANCE 3.0 RC1 (formerly « RekordSync Engine 6 »). Engine code, `ENGINE_VERSION` 6.0.0, paths and preferences are unchanged; « Engine 6 » below refers to this same engine. rbsync, pyrekordbox, SQLAlchemy and SQLCipher are third-party components, not LBR developments.
 
 Module: `Sources_application/rekord_engine.py` (engine) and `Sources_application/modules/rekordsync_v6.py` (LBR interface).
 Pinned dependencies (unchanged): Python 3.13, rbsync 0.2.0, pyrekordbox 0.4.4, SQLAlchemy 2.0.44, sqlcipher3-wheels 0.5.7.

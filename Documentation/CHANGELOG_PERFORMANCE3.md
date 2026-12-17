@@ -1,5 +1,58 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0 RC1 — Release Candidate — 2026-12-17 (branche `feature/claude-performance-final`, lanceur 3.0.0.4)
+
+Statut : **Release Candidate**, non stable : aucune publication stable avant la validation
+de la RC1 par le Product Owner. Point de restauration Beta 3 validée : étiquette
+`performance3-beta3-reference` (commit cfe8ef5). Tests automatiques sur données fictives
+uniquement.
+
+### Sauvegardes et récupération : suppression manuelle
+- Sélection simple ou multiple, bouton *Supprimer la sélection…*, nombre sélectionné et
+  espace libérable affichés, confirmation détaillée, second avertissement pour la
+  dernière sauvegarde d'un module, résultat affiché, tableau et indicateurs actualisés,
+  journal `backup_deletions.jsonl` et Historique des tâches.
+- Tous les modules : LBR RekordSync, magasin commun (Tag Studio, MusicGenre, tags par
+  lots, crates et marqueurs Serato, Rekordbox historique…), archives Serato `LBR_Backups`.
+- Protections : uniquement les éléments sélectionnés ; identité et emplacement contrôlés
+  avant l'aperçu puis juste avant la suppression ; liens symboliques, jonctions et chemins
+  hors des emplacements autorisés refusés ; fichiers musicaux et bases actives jamais
+  concernés ; sauvegardes liées à une opération interrompue, une restauration en cours ou
+  une transaction non résolue refusées ; aucune suppression partielle présentée comme
+  réussie (reprise possible) ; pas de conflit avec une sauvegarde ou une restauration
+  simultanée (coordinateur unique, verrou du magasin, revérification du journal).
+- Correctif lié : l'instantané « Avant restauration » est marqué terminé après une
+  restauration réussie (il restait « préparé », donc indiscernable d'une restauration
+  interrompue).
+- Les actions qui suivent une confirmation attendent que le coordinateur soit libre au
+  lieu d'afficher « Tâche en cours ».
+
+### Identité : LBR RekordSync 6.0 — Adaptive Engine
+- Nouveau nom officiel dans l'accueil, l'état des modules, la page du module (en-tête
+  « LBR Adaptive Engine »), la barre latérale, *À propos*, le rapport de diagnostic, le
+  centre des sauvegardes, la documentation et ce journal. Moteur, chemins de sauvegarde et
+  préférences inchangés (empreinte du moteur vérifiée).
+- Crédits conservés : rbsync, pyrekordbox, SQLAlchemy, SQLCipher, présentés comme
+  composants tiers dans *À propos*.
+
+### Accueil : État des modules
+- `product_status.py`, source unique : nom, version, moteur, statut, validation et
+  compatibilité de chaque module ; logiciel *Release Candidate* distinct du statut des
+  moteurs. LBR RekordSync : 6.0, Adaptive Engine, validé par le Product Owner, *FINAL*
+  seulement si la qualification complète du build a réussi. Aucune validation inventée :
+  les modules non validés explicitement affichent « validation Product Owner à confirmer ».
+
+### Audit final
+- Tri des colonnes *Date*, *Taille*, *Volume* par valeur réelle (était alphabétique).
+- Rapport de diagnostic : identité actuelle ajoutée (le fichier figé `diagnostics.py`
+  annonçait « 4.0 RC2 », libellé conservé sous `application_historique`).
+- Imports inutilisés retirés de `dashboard.py` et `rekord_delete.py`.
+- Détails : AUDIT_FINAL_RC1.md.
+
+### Performances et qualification
+- Benchmarks reproductibles 20k / 50k / 100k pistes fictives : PERFORMANCE_RC1.md.
+- 27 suites (25 de la Beta 3 conservées sans affaiblissement + suppression des
+  sauvegardes + état des modules) : QUALIFICATION_RC1.md.
 ## 3.0 Beta 3 — Final Polish — 2026-12-17 (branche `feature/claude-performance-final`)
 
 Statut : **Beta**, non stable. Tests automatiques sur données fictives uniquement. La

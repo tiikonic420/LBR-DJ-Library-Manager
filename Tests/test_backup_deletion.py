@@ -158,6 +158,37 @@ class BackupDeletion(unittest.TestCase):
         self.assertEqual([i["id"] for i in preview["items"]], [safety])
         self.assertIn("transaction non résolue", preview["refused"][0]["reason"])
 
+    def test_restore_interrupted_between_two_files_keeps_its_safety_snapshot(self):
+        second = self.music / "Second fictif.mp3"
+        second.write_bytes(b"ID3" + bytes(300))
+        with self.ws.store.protect([str(self.track), str(second)], "Tag Studio") as source:
+            pass
+        self.track.write_bytes(b"ID3" + bytes(700))
+        second.write_bytes(b"ID3" + bytes(800))
+        self.ws.store.mark(source)
+        import reliability
+        real, calls = reliability.os.replace, []
+
+        def crash_on_second(src, dst):
+            # Manifests also use os.replace: cut only when the restore reaches the second music file.
+            targets = [str(self.track), str(second)]
+            if str(dst) in targets:
+                calls.append(str(dst))
+                if str(dst) == targets[-1] and len(calls) == 2:
+                    raise OSError("coupure simulée")
+            return real(src, dst)
+        with patch.object(reliability.os, "replace", crash_on_second):
+            with self.assertRaises(OSError):
+                self.ws.store.restore(source)
+        safety = next(d["id"] for d in self.ws.store.list() if d["label"] == "Avant restauration " + source)
+        rows = self.inventory()
+        safety_row = self.row(rows, self.ws.store.root / safety)
+        self.assertEqual(safety_row["special"], "interrupted")
+        preview, _ = self.run_plan([safety_row], rows)
+        self.assertEqual(preview["items"], [])
+        self.assertIn("transaction non résolue", preview["refused"][0]["reason"])
+        self.assertTrue((self.ws.store.root / safety).is_dir())
+
     def test_legacy_restore_safety_snapshot_follows_its_restored_backup(self):
         source = self.store_backup()
         legacy = self.ws.store.create([str(self.track)], "Avant restauration " + source)   # never marked (pre-RC1)
