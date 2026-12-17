@@ -40,13 +40,22 @@ def check(name, value):
     assert value, name
     checks.append(name)
 
-def settle():
-    deadline = time.monotonic() + 30
+def settle(quiet=0.5):
+    # The coordinator must stay idle for a short quiet window: pages start some work with
+    # a delay (e.g. the RekordSync status read 150 ms after opening, in a separate engine
+    # process). Returning on the first idle instant let that work overlap the next step on
+    # a loaded machine (RC1 build), and the next submitted task was rightly refused.
+    deadline = time.monotonic() + 60
+    idle_since = None
     while time.monotonic() < deadline:
         app.update()
         if not app.hub.busy and app.hub.messages.empty() and not app.hub.deferred:
-            app.update_idletasks()
-            return
+            idle_since = idle_since or time.monotonic()
+            if time.monotonic() - idle_since >= quiet:
+                app.update_idletasks()
+                return
+        else:
+            idle_since = None
         time.sleep(.002)
     raise AssertionError('Task timeout')
 
