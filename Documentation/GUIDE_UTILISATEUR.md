@@ -1,5 +1,81 @@
-# Guide des nouvelles fonctions
+# Guide utilisateur — LBR DJ Library Manager PERFORMANCE 3.0 FINAL
 
+Version du produit 3.0.0 · lanceur Windows 3.0.0.6 · portable Windows x64, sans
+installation de Python.
+
+## 1. À quoi sert le logiciel
+
+LBR DJ Library Manager prépare ta bibliothèque DJ sur Windows :
+
+- **Tag Studio** et **MusicGenre** : métadonnées, pochettes, renommage, genre et année ;
+- **LBR RekordSync 6.0 — Adaptive Engine** : synchronisation de dossiers vers les playlists
+  Rekordbox, importation des nouveaux morceaux, suppression contrôlée de playlists ;
+- **Rekordbox → Serato** : crates Serato et transfert des Hot Cues et boucles ;
+- **Bibliothèque intelligente** : index, recherche, doublons, fichiers manquants, qualité,
+  playlists intelligentes, tags par lots ;
+- **Sauvegardes et récupération** et **Historique des tâches** : tout ce qui a été écrit,
+  et comment revenir en arrière.
+
+## 2. Principes de sécurité
+
+1. **Aperçu avant écriture** : chaque module montre ce qui va changer ; rien n'est écrit
+   sans *Confirmer*.
+2. **Sauvegarde avant écriture** : bibliothèque Rekordbox (vérifiée par SHA-256), fichiers
+   audio complets, crates Serato.
+3. **Vérification après écriture** : RekordSync relit la bibliothèque ; le transfert Serato
+   relit chaque fichier. Un échec restaure le fichier et n'est jamais compté comme réussi.
+4. **Refus en cas de changement** : si la bibliothèque a changé depuis l'aperçu, l'écriture
+   est refusée.
+5. **Aucun fichier musical supprimé**, aucun Hot Cue, Beatgrid, boucle ou analyse existant
+   modifié en silence.
+6. **Rekordbox fermé** pour RekordSync, **Serato DJ Pro fermé** pour un transfert.
+
+## 3. Se repérer
+
+La barre latérale regroupe : *Accueil*, *Tag Studio*, *MusicGenre*, *RekordSync*,
+*Rekordbox → Serato*, *Bibliothèque intelligente*, *Sauvegardes et récupération*,
+*Historique des tâches*, *Paramètres*. Les boutons *Clair* / *Sombre* changent le thème
+partout. L'application suit l'échelle Windows (100 à 200 %).
+
+**Accueil** : indicateurs réels (un indicateur indisponible le dit), tuiles d'accès et
+**État des modules** (version, statut, validation et limites connues de chaque module).
+
+**Fenêtres** : confirmations et aperçus ont le même aspect ; *Échap* ferme ; un aperçu
+liste aussi les éléments ignorés.
+
+**Tâches** : une écriture à la fois ; progression réelle ; *Annuler* agit au prochain point
+sûr (jamais au milieu d'une écriture).
+
+## 4. Parcours type
+
+1. *Paramètres → Configuration* : dossiers Musique, XML Rekordbox, `_Serato_`.
+2. *Tag Studio* / *MusicGenre* : corriger les tags (aperçu, puis application).
+3. *RekordSync* : *Analyser*, vérifier les playlists, *Synchroniser*.
+4. Dans Rekordbox : analyser les nouveaux morceaux, poser tes Hot Cues, exporter le XML.
+5. *Rekordbox → Serato* : *Simulation*, puis *Sync auto* ; lire le bilan des marqueurs.
+6. Ouvrir Serato DJ Pro et contrôler quelques morceaux.
+
+## 5. Documents
+
+| Besoin | Document |
+|---|---|
+| Premier lancement | `DEMARRAGE_RAPIDE.md` |
+| Chaque module en détail | `GUIDE_MODULES.md` |
+| Sauvegardes, restauration, coupure | `SAUVEGARDE_RECUPERATION.md` |
+| Rekordbox, Serato, formats audio | `COMPATIBILITE_REKORDBOX_SERATO.md` |
+| Ce que le logiciel ne fait pas | `LIMITATIONS_CONNUES.md` |
+| Mise à jour depuis 2.3, migration, retour arrière | `MISE_A_JOUR_ET_RETOUR.md` |
+| Licences et crédits | `LICENCES_ET_CREDITS.md` |
+| Qualification de cette version | `QUALIFICATION_FINALE.md` |
+| Historique complet des changements | `CHANGELOG_PERFORMANCE3.md` |
+
+---
+
+# Historique des nouveautés (versions de développement)
+
+Les sections suivantes décrivent l'apport de chaque version de développement, telles
+qu'elles ont été publiées. Les mentions « Beta » ou « Release Candidate » y désignent ces
+versions passées, pas la version actuelle.
 ## PERFORMANCE 3.0 RC2 — Hot Cues vers Serato
 
 - **Sync auto** relit maintenant les marqueurs présents dans chaque fichier : un morceau dont

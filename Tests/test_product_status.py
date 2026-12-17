@@ -1,9 +1,10 @@
-"""PERFORMANCE 3.0 RC2 — module status and official identity (synthetic profile only).
+"""PERFORMANCE 3.0 FINAL — module status and official identity (synthetic profile only).
 
 * LBR RekordSync 6.0 — Adaptive Engine: official name, version 6.0, engine « Adaptive Engine »;
 * its status is « FINAL » only when the package records a confirmed final qualification;
   from the sources, or when the build skipped the tests, it is never shown as FINAL;
-* the software stays « Release Candidate », distinct from the engine status;
+* the software is PERFORMANCE 3.0 FINAL, product version 3.0.0, launcher 3.0.0.6; every module,
+  like the engine, is « FINAL » only with a confirmed qualification recorded by the package;
 * third-party components stay credited as third-party;
 * the home page « État des modules » shows name, version, engine, status, validation and
   compatibility for every module, in both themes;
@@ -40,11 +41,11 @@ class Identity(unittest.TestCase):
 
     def test_final_only_with_confirmed_qualification(self):
         confirmed = {"tests": "passed", "rekordsync_qualification": "confirmed"}
-        self.assertEqual(PS.modules(confirmed)[0]["status"], "FINAL")
+        self.assertEqual({r["status"] for r in PS.modules(confirmed)}, {"FINAL"})
         for record in ({}, None, {"tests": "skipped", "rekordsync_qualification": "pending"},
                        {"tests": "passed"}, {"tests": "skipped", "rekordsync_qualification": "confirmed"}):
-            status = PS.modules(record if record is not None else {})[0]["status"]
-            self.assertNotEqual(status, "FINAL", record)
+            for row in PS.modules(record if record is not None else {}):
+                self.assertNotEqual(row["status"], "FINAL", (record, row["key"]))
         # From the sources (no VERSIONS.json beside the application) nothing is FINAL by default.
         self.assertIsNone(PS.package_record(Path(TEMP.name) / "absent"))
 
@@ -56,35 +57,60 @@ class Identity(unittest.TestCase):
         record = PS.package_record(base)
         self.assertTrue(PS.rekordsync_qualified(record))
 
-    def test_software_stays_release_candidate(self):
-        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 RC2")
+    def test_software_final_identity(self):
+        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 FINAL")
         soft = PS.software()
-        self.assertEqual(soft["stage"], "Release Candidate")
-        self.assertEqual(soft["launcher"], "3.0.0.5")
+        self.assertEqual((soft["name"], soft["release"], soft["product_version"], soft["stage"], soft["launcher"]),
+                         ("LBR DJ Library Manager", "PERFORMANCE 3.0 FINAL", "3.0.0", "FINAL", "3.0.0.6"))
+        # From the sources there is no package record: never « stable » here.
         self.assertFalse(soft["stable"])
+        self.assertIn("pas une garantie", soft["note"])
         launcher = (ROOT / "Build" / "Launcher.cs").read_text(encoding="utf-8-sig")
-        self.assertIn('AssemblyFileVersion("3.0.0.5")', launcher)
+        for line in ('AssemblyVersion("3.0.0.6")', 'AssemblyFileVersion("3.0.0.6")',
+                     'AssemblyInformationalVersion("3.0.0")', 'PERFORMANCE 3.0 FINAL'):
+            self.assertIn(line, launcher)
+        build = (ROOT / "Build" / "build_portable.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("launcher_version = '3.0.0.6'; release_stage = 'FINAL'", build)
+        self.assertIn("product_version = '3.0.0'", build)
+        # Stable only when the build passed every suite; skipped tests never make a stable package.
+        self.assertIn("stable = $(if ($SkipTests) { $false } else { $true })", build)
+        self.assertIn("if ($LASTEXITCODE -ne 0) { throw 'Tests échoués : compilation bloquée.", build)
+        workflow = (ROOT / ".github" / "workflows" / "performance3-final.yml").read_text(encoding="utf-8")
+        self.assertIn("name: LBR-PERFORMANCE-3.0-FINAL-Windows-x64", workflow)
 
     def test_no_invented_validation(self):
         for row in PS.modules({}):
             for field in ("name", "version", "engine", "status", "validation", "compatibility"):
                 self.assertTrue(row[field], (row["key"], field))
-        # Only modules the Product Owner actually validated may say so without qualification.
-        owners = {r["key"] for r in PS.modules({}) if r["validation"].startswith("Validé par le Product Owner")}
-        # RC1 validated by the Product Owner, except the Rekordbox → Serato hot cue transfer (RC2 fix).
-        self.assertEqual(owners, {"RekordSync", "TagStudio", "MusicGenre", "Bibliotheque"})
-        serato = [r for r in PS.modules({}) if r["key"] == "Serato"][0]
-        self.assertIn("à valider dans Serato DJ Pro", serato["validation"])
-        self.assertNotEqual(serato["status"], "FINAL")
+        rows = PS.modules({})
+        self.assertEqual([r["key"] for r in rows], ["RekordSync", "TagStudio", "MusicGenre", "Serato",
+                                                    "Bibliotheque", "Sauvegardes", "Historique"])
+        # RC2 validated by the Product Owner (Serato hot cues included, checked in Serato DJ Pro).
+        owners = {r["key"] for r in rows if r["validation"].startswith("Validé par le Product Owner")}
+        self.assertEqual(owners, {r["key"] for r in rows})
+        serato = [r for r in rows if r["key"] == "Serato"][0]
+        self.assertIn("Serato DJ Pro (RC2)", serato["validation"])
+        # Known limits stay visible; one environment is never a universal guarantee.
+        for limit in ("WAV : marqueurs non transférés", "Beatgrids non transférés", "environnement de test"):
+            self.assertIn(limit, serato["compatibility"])
+        for row in rows:
+            self.assertNotIn("garanti", (row["validation"] + row["compatibility"]).lower())
+            self.assertNotIn("Release Candidate", row["status"])
 
     def test_third_party_credits_kept(self):
         names = " ".join(n for n, _, _ in PS.THIRD_PARTY)
         for name in ("rbsync", "pyrekordbox", "SQLAlchemy", "SQLCipher"):
             self.assertIn(name, names)
         self.assertTrue(all("tierce" in note for _, _, note in PS.THIRD_PARTY))
+        # Licences as shipped in Licences/ (rbsync: MIT licence file, not GPL).
+        notes = {n: d for n, _, d in PS.THIRD_PARTY}
+        self.assertIn("MIT", notes["rbsync"])
+        self.assertNotIn("GPL", notes["rbsync"])
+        self.assertTrue((ROOT / "Licences" / "rbsync-MIT.txt").is_file())
         report = PS.report()
         self.assertEqual(report["rekordsync"], PS.REKORDSYNC_FULL)
-        self.assertIn("RC2", report["application"])
+        self.assertEqual(report["application"], "LBR DJ Library Manager — PERFORMANCE 3.0 FINAL")
+        self.assertEqual((report["product_version"], report["launcher"]), ("3.0.0", "3.0.0.6"))
 
     def test_engine_unchanged(self):
         # The identity change is presentation only: engine version, paths and preferences unchanged.
@@ -181,7 +207,7 @@ class HomePage(unittest.TestCase):
                 app.update(); time.sleep(.01)
             dash = app.dashboard
             self.assertEqual(set(dash.module_rows), {"RekordSync", "TagStudio", "MusicGenre", "Serato",
-                                                    "Bibliotheque", "Sauvegardes"})
+                                                    "Bibliotheque", "Sauvegardes", "Historique"})
             texts = []
             def walk(widget):
                 for child in widget.winfo_children():
@@ -193,7 +219,8 @@ class HomePage(unittest.TestCase):
             walk(dash)
             joined = "\n".join(texts)
             for expected in ("LBR RekordSync", "6.0 · Adaptive Engine", "Validation : Validé par le Product Owner",
-                             "Release Candidate", "PERFORMANCE 3.0 RC2", "Compatibilité :"):
+                             "PERFORMANCE 3.0 FINAL", "version 3.0.0", "lanceur 3.0.0.6", "Compatibilité :",
+                             "Historique des tâches"):
                 self.assertIn(expected, joined)
             badge = dash.module_rows["RekordSync"]
             self.assertIn(str(badge.cget("text")).strip(), ("FINAL", "Qualification finale en attente"))
@@ -252,7 +279,8 @@ class HomePage(unittest.TestCase):
             app.update()
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["rekordsync"], PS.REKORDSYNC_FULL)
-            self.assertIn("RC2", data["application"])
+            self.assertEqual(data["application"], "LBR DJ Library Manager — PERFORMANCE 3.0 FINAL")
+            # The pinned historical diagnostics.py keeps its own label, reported as history only.
             self.assertIn("4.0 RC2", data["application_historique"])
             self.assertEqual(errors, [])
         finally:

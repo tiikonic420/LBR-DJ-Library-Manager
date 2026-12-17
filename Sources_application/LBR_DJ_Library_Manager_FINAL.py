@@ -266,7 +266,7 @@ class LBRManager(core.LBRManager):
         box=D.card(appear,'Code couleur des espaces','Une couleur identifie chaque espace partout : bleu RekordSync, violet MusicGenre, orange Serato, vert Tag Studio et Sauvegardes, bleu-vert Bibliothèque.')
         about=ttk.Frame(self.setting_host,style='App.TFrame');self.setting_pages['À propos']=about
         import product_status as PS
-        box=D.card(about,'LBR DJ Library Manager',VERSION+' ('+PS.RELEASE_STAGE+') · lanceur '+PS.LAUNCHER_VERSION+' · LBR Software · Logiciel libre sous licence GPL-3.0-or-later',caption='À propos',accent='blue')
+        box=D.card(about,'LBR DJ Library Manager',VERSION+' · version '+PS.PRODUCT_VERSION+' · lanceur '+PS.LAUNCHER_VERSION+' · LBR Software · Logiciel libre sous licence GPL-3.0-or-later',caption='À propos',accent='blue')
         D.toolbar(box,[('Guide utilisateur',self.open_guide,'primary'),('Ouvrir les journaux',self.open_logs),('Diagnostic installation',self.diagnose_install),('Historique des tâches',lambda:self.show_page('Historique'))])
         box=D.card(about,'Modules intégrés',None)
         for _,title,desc,version,_ in ENGINES.values():

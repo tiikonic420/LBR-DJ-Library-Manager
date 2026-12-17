@@ -1,5 +1,43 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0.0 — PERFORMANCE 3.0 FINAL — 2026-12-17 (lanceur 3.0.0.6)
+
+Version finale. Référence fonctionnelle : la RC2 validée par le Product Owner sur son
+environnement de test (commit `6476187`, étiquette `performance3-rc2-validated`), y compris
+le transfert des Hot Cues vers Serato DJ Pro. Gel des fonctionnalités : **aucune nouvelle
+fonctionnalité, aucun changement de moteur ni de dépendance** par rapport à la RC2.
+
+### Identité
+- Édition **PERFORMANCE 3.0 FINAL**, version du produit **3.0.0**, lanceur Windows
+  **3.0.0.6** (propriétés de l'exécutable : version de fichier 3.0.0.6, version du produit
+  3.0.0). Titre de fenêtre, Accueil, *À propos*, diagnostic, rapports et `VERSIONS.json`
+  à jour.
+- Paquet : `LBR_DJ_Library_Manager_PERFORMANCE_3.0_FINAL_Windows_x64.zip`. `VERSIONS.json`
+  marque le paquet stable uniquement si toutes les suites de qualification ont réussi au
+  build.
+
+### État des modules
+- Tag Studio, MusicGenre, LBR RekordSync, Rekordbox → Serato, Bibliothèque intelligente,
+  Sauvegardes et récupération et **Historique des tâches** (nouvelle ligne) : validations
+  Product Owner enregistrées ; statut « FINAL » uniquement dans un paquet qualifié.
+- Rekordbox → Serato : limites rappelées (WAV, Beatgrids non transférés, environnement de
+  test validé).
+
+### Corrections
+- Crédit de rbsync corrigé dans *À propos* et le diagnostic : licence **MIT** (le texte
+  livré dans `Licences/rbsync-MIT.txt`), et non GPL comme indiqué par erreur depuis la RC1.
+
+### Documentation
+- Nouveaux guides : démarrage rapide, modules, sauvegarde et récupération, compatibilité
+  Rekordbox / Serato et formats audio, limitations connues, mise à jour depuis 2.3 /
+  migration / retour arrière, licences et crédits, qualification finale, notes de version.
+- Guide utilisateur complet en tête de `GUIDE_UTILISATEUR.md` ; l'historique des versions
+  de développement est conservé dessous.
+
+### Inchangé
+- Moteur LBR RekordSync 6.0 — Adaptive Engine, correctif Serato RC2, modules historiques,
+  dépendances épinglées (Python 3.13, rbsync 0.2.0, pyrekordbox 0.4.4, SQLAlchemy 2.0.44,
+  sqlcipher3-wheels 0.5.7), direction artistique.
 ## 3.0 RC2 — Release Candidate — 2026-12-17 (branche `feature/claude-performance-final`, lanceur 3.0.0.5)
 
 Statut : **Release Candidate**, non stable. La RC1 est validée par le Product Owner, sauf le
@@ -24,6 +62,12 @@ du transfert dans Serato DJ Pro par le Product Owner. Détail : `SERATO_RC2.md`.
 - Le moteur LBR RekordSync 6.0 — Adaptive Engine et le module historique Serato 1.4 ne sont
   pas modifiés.
 
+### Qualification et interface
+- Le libellé du bouton *Forcer le transfert des marqueurs* passe sur deux lignes quand sa
+  rangée est trop étroite (coupé à 200 % sur un écran de 1024 px), avec une marge
+  (hystérésis) qui évite une alternance sans fin avec la barre de défilement.
+- Le test d'interface fait le premier affichage par passes bornées et nomme les éléments
+  en mouvement en cas de boucle de mise en page (`QUALIFICATION_RC2.md`).
 ### État des modules
 - Validations Product Owner de la RC1 enregistrées (Tag Studio, MusicGenre, Bibliothèque,
   Sauvegardes). Rekordbox → Serato repasse en « Release Candidate » : transfert des Hot Cues

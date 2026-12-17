@@ -179,7 +179,7 @@ class Dashboard(ttk.Frame):
         # RC1: versions and statuses come from product_status (single source of truth).
         import product_status as PS
         soft = PS.software()
-        mods = D.card(side, "État des modules", f"Logiciel : {soft['release']} — {soft['stage']} "
+        mods = D.card(side, "État des modules", f"Logiciel : {soft['release']} — version {soft['product_version']} "
                       f"(lanceur {soft['launcher']}). Le statut de chaque moteur est distinct de celui du logiciel.")
         self.module_rows, self.module_status = {}, {}
         for info in PS.modules():
