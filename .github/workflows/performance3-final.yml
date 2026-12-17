@@ -68,7 +68,7 @@ jobs:
             if (Test-Path $summary) {
               foreach ($row in @(Get-Content $summary -Raw | ConvertFrom-Json) | Where-Object exit_code -ne 0) {
                 $log = ".build-portable/validation/$($row.suite).log"
-                $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join '%0A' } else { 'log absent' }
+                $tail = if (Test-Path $log) { (Get-Content $log -Tail 80) -join '%0A' } else { 'log absent' }
                 Write-Host "::error title=Suite $($row.suite) (code $($row.exit_code))::$tail"
               }
             }

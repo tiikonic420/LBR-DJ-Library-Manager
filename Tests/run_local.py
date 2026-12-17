@@ -72,7 +72,9 @@ def main():
                 *[(f'ui_integration_{scale}', root / 'Tests/test_ui_integration.py', [str(scale)]) for scale in (100, 125, 150, 200)],
             ]
         for name, script, arguments in jobs:
-            code = 'import sys,runpy;vendor=sys.argv.pop(1);sys.path.append(vendor) if vendor else None;target=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(target,run_name="__main__")'
+            # faulthandler: a suite still running after 225 s writes every thread's stack to its log, then fails
+            # (exit code 1) before the 240 s timeout, so a hang shows where it is. It never turns a failure into a pass.
+            code = 'import sys,runpy,faulthandler;faulthandler.dump_traceback_later(225,exit=True);vendor=sys.argv.pop(1);sys.path.append(vendor) if vendor else None;target=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(target,run_name="__main__")'
             start = time.perf_counter()
             with (out / (name + '.log')).open('w') as stream:
                 try:
