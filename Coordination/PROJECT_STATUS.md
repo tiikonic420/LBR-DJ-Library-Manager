@@ -38,3 +38,6 @@ A3-004 r1 READY après approbation explicite du propriétaire. Objectif : livrer
 
 ## Reprise Alpha 3.3 Functional — 17 décembre 2026
 A3-004 r1 interrompue après réservation, sans code fonctionnel nouveau. Reprise explicitement autorisée par le propriétaire, A3-004 r2 READY sur même branche et mêmes objectifs. En attente de réservation et qualification. Alpha 4 suspendue.
+
+## 17 décembre 2026 — Alpha 3.3 Functional r2/r3
+Moteur transactionnel livré et tests synthétiques verts ; pas d'interface intégrée ni portable Functional. R2 BLOCKED. R3 READY : intégration RekordSync, récupération, qualification complète et portable. Dernière correction automatique. Validation utilisateur et Alpha 4 toujours suspendues.
