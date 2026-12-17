@@ -81,6 +81,13 @@ def settle(limit=30):
         time.sleep(0.002)
 
 
+dash = getattr(app, "dashboard", None)
+while dash is not None and getattr(dash, "_built", True) is False:
+    app.update()
+    time.sleep(0.001)
+if dash is not None and getattr(dash, "first_paint", None):
+    R["first_frame_s"] = round(dash.first_paint - start, 3)  # Beta 2: window on screen, banner and indicators
+    R["home_complete_s"] = round(time.perf_counter() - start, 3)
 settle()
 R["startup_to_idle_s"] = round(time.perf_counter() - start, 3)
 first, again = {}, {}

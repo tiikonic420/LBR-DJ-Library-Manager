@@ -119,7 +119,38 @@ class Dashboard(ttk.Frame):
             self.kpis[key] = D.KPI(self.kpi_host, caption, "…", "Chargement…", accent)
         self.kpi_host.bind("<Configure>", self._layout_kpis)
         self._kpi_cols = None
-        # Main grid
+        # The rest of the page is built right after the first paint: the window appears
+        # at Beta 1 speed and the remaining cards follow within a few milliseconds.
+        self.module_tiles, self.module_rows = {}, {}
+        self.ops_host = None
+        self._built = False
+        self._first_data = True
+        self.first_paint = None
+        self.bind("<Map>", self._on_map, add="+")
+
+    def _on_map(self, event):
+        if event.widget is not self:
+            return
+        if not self._built and self.first_paint is None:
+            self.after_idle(self._first_frame)
+        self.refresh_data()
+
+    def _first_frame(self):
+        # Wait until the window is really on screen, then let its redraw (idle work
+        # queued before this callback) happen before building the second stage.
+        if not self.winfo_exists() or self._built:
+            return
+        if not self.winfo_viewable():
+            self.after(5, self._first_frame)
+            return
+        self.first_paint = time.perf_counter()
+        self.after(15, self.build_rest)
+
+    def build_rest(self):
+        if self._built or not self.winfo_exists():
+            return
+        self._built = True
+        app = self.app
         grid = ttk.Frame(self, style="App.TFrame")
         grid.pack(fill="both", expand=True, pady=(D.px(self, 12), 0))
         grid.columnconfigure(0, weight=3, uniform="dash")
@@ -153,7 +184,11 @@ class Dashboard(ttk.Frame):
         D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. "
                  "Hot Cues / Saved Loops WAV sont ignorés. Le transfert de leurs marqueurs n'est pas pris en charge ; "
                  "chaque fichier concerné est signalé dans le rapport.", "warn")
-        self.bind("<Map>", lambda e: self.refresh_data() if e.widget is self else None, add="+")
+        app.theme_scope(self)
+        app.scale_trees(self) if hasattr(app, "scale_trees") else None
+        if self._data is not None:
+            self._apply(self._data, rebuild=True)
+        self.queue_draw()
 
     def _modules(self):
         engines = self.app.engines
@@ -248,6 +283,18 @@ class Dashboard(ttk.Frame):
             self.queue_draw()
             return
         self._data_job = True
+        if self._first_data:
+            # First collection starts once the first paint is done (no GIL contention
+            # with Tk while the window appears). Figures show "Chargement…" meanwhile.
+            self._first_data = False
+            self.after(350, self._start_gather)
+            return
+        self._start_gather()
+
+    def _start_gather(self):
+        if not self.winfo_exists():
+            self._data_job = False
+            return
 
         def work():
             try:
@@ -260,10 +307,15 @@ class Dashboard(ttk.Frame):
                 pass
         threading.Thread(target=work, name="LBR-tableau-de-bord", daemon=True).start()
 
-    def _apply(self, data):
-        self._data_job = False
-        self._last_gather = time.time()
+    def _apply(self, data, rebuild=False):
+        if not rebuild:
+            self._data_job = False
+            self._last_gather = time.time()
         if not self.winfo_exists():
+            return
+        if not self._built:
+            self._data = data
+            self.build_rest()
             return
         self._data = data
         fmt = lambda n: f"{n:,}".replace(",", " ")
