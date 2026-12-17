@@ -69,8 +69,10 @@ class EngineCall:
     def run(self) -> dict:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        # -s: no user site-packages; -X utf8: UTF-8 pipes whatever the Windows code page.
+        # The script folder (Sources_application / _internal\app) is the only import root added.
         self.process = subprocess.Popen(
-            [worker_python(), "-s", str(ENGINE), self.operation, "--cancel-file", self.cancel_file],
+            [worker_python(), "-s", "-X", "utf8", str(ENGINE), self.operation, "--cancel-file", self.cancel_file],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", creationflags=flags, env=env, cwd=str(ROOT))
         self.process.stdin.write(json.dumps(self.request, ensure_ascii=False))

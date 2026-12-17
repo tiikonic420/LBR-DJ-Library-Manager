@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -6,9 +6,9 @@ using System.Threading;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("LBR DJ Library Manager")]
 [assembly: AssemblyCompany("LBR Software")]
-[assembly: AssemblyProduct("LBR DJ Library Manager 5.0 RC R10")]
-[assembly: AssemblyVersion("5.0.10.1")]
-[assembly: AssemblyFileVersion("5.0.10.1")]
+[assembly: AssemblyProduct("LBR DJ Library Manager PERFORMANCE 3.0")]
+[assembly: AssemblyVersion("3.0.0.1")]
+[assembly: AssemblyFileVersion("3.0.0.1")]
 internal static class Launcher {
     [STAThread]
     static int Main(string[] args) {

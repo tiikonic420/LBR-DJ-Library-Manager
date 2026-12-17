@@ -1,0 +1,120 @@
+param(
+    [switch]$AllowDownloads,
+    [switch]$SkipTests,
+    [string]$Python313 = ''
+)
+# PERFORMANCE 3.0 — reproducible portable Windows x64 build (no MSI, no signature).
+# 1. isolated Python 3.13 venv with the pinned requirements and the bundled rbsync source
+# 2. full test gate (historical suites + RekordSync engine + GUI)
+# 3. private runtime + application + x64 launcher, self-checks with the copied runtime
+# 4. ZIP archive, SHA-256 of every file and of the archive
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$Root = Split-Path $PSScriptRoot -Parent
+$Work = Join-Path $Root '.build-portable'
+$Venv = Join-Path $Work 'venv313'
+$Python = Join-Path $Venv 'Scripts\python.exe'
+$Version = (Get-Content (Join-Path $Root 'Sources_application\release_info.py') | Select-String "VERSION = '(.+)'").Matches[0].Groups[1].Value
+$Slug = 'LBR_DJ_Library_Manager_' + ($Version -replace '[^A-Za-z0-9.]+', '_') + '_Windows_x64'
+$Payload = Join-Path $Work $Slug
+$Distribution = Join-Path $Root 'Distribution'
+if (Test-Path $Payload) { throw "Le dossier $Payload existe déjà : supprimez .build-portable pour une compilation neuve." }
+New-Item -ItemType Directory -Force -Path $Work, $Distribution | Out-Null
+
+if (-not (Test-Path $Python)) {
+    if ($Python313) { & $Python313 -m venv $Venv } else { & py -3.13 -m venv $Venv }
+    if ($LASTEXITCODE -ne 0) { throw 'Python 3.13 (avec Tcl/Tk) est requis pour la compilation.' }
+}
+if ($AllowDownloads) {
+    & $Python -m pip --isolated install --index-url https://pypi.org/simple --require-virtualenv `
+        --report (Join-Path $Work 'pypi-install-report.json') -r (Join-Path $PSScriptRoot 'requirements-windows.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'Échec de l''installation des dépendances épinglées.' }
+    & $Python -m pip --isolated install --no-deps --require-virtualenv --report (Join-Path $Work 'vendor-install-report.json') (Join-Path $Root 'Licences\rbsync-source.zip')
+    if ($LASTEXITCODE -ne 0) { throw 'Échec de rbsync depuis la source fournie.' }
+}
+& $Python -m pip inspect --local | Set-Content -Encoding utf8 (Join-Path $Work 'installed-packages.json')
+& $Python -c "import sys,tkinter,PIL,mutagen,rbsync,pyrekordbox,sqlcipher3,sqlalchemy; assert sys.version_info[:2]==(3,13); assert rbsync.__version__=='0.2.0'; import importlib.metadata as m; assert m.version('pyrekordbox')=='0.4.4' and m.version('SQLAlchemy')=='2.0.44' and m.version('sqlcipher3-wheels')=='0.5.7'; print('Dépendances épinglées OK')"
+if ($LASTEXITCODE -ne 0) { throw 'Dépendances absentes ou versions différentes des versions épinglées.' }
+& $Python -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Dépendances incohérentes.' }
+
+if (-not $SkipTests) {
+    & $Python (Join-Path $Root 'Tests\run_local.py') --gui --output (Join-Path $Work 'validation')
+    if ($LASTEXITCODE -ne 0) { throw 'Tests échoués : compilation bloquée. Voir .build-portable\validation.' }
+}
+
+$Base = (& $Python -c 'import sys;print(sys.base_prefix)').Trim()
+$Site = Join-Path $Venv 'Lib\site-packages'
+$Runtime = Join-Path $Payload '_internal\python'
+$App = Join-Path $Payload '_internal\app'
+New-Item -ItemType Directory -Force -Path $Runtime, $App | Out-Null
+foreach ($Name in @('python.exe', 'pythonw.exe', 'python313.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE.txt')) {
+    $From = Join-Path $Base $Name
+    if (Test-Path $From) { Copy-Item $From $Runtime }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $Runtime 'Lib') | Out-Null
+Get-ChildItem (Join-Path $Base 'Lib') -Exclude 'site-packages', 'test', 'idlelib', 'ensurepip', 'venv', '__pycache__' |
+    Copy-Item -Destination (Join-Path $Runtime 'Lib') -Recurse
+foreach ($Name in @('DLLs', 'tcl')) { Copy-Item (Join-Path $Base $Name) (Join-Path $Runtime $Name) -Recurse }
+Copy-Item $Site (Join-Path $Runtime 'Lib\site-packages') -Recurse
+foreach ($Drop in @('pip', 'pip-*.dist-info', '_distutils_hack', 'distutils-precedence.pth', 'setuptools', 'setuptools-*.dist-info', 'pkg_resources')) {
+    Get-ChildItem (Join-Path $Runtime 'Lib\site-packages') -Filter $Drop -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+}
+Copy-Item (Join-Path $Root 'Sources_application\*') $App -Recurse
+Get-ChildItem $Payload -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+Get-ChildItem $App -Filter '*.marker' | Remove-Item -Force
+
+$Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path -LiteralPath $Compiler)) { throw 'Compilateur .NET Framework x64 absent.' }
+& $Compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$(Join-Path $Root 'Sources_application\assets\lbr.ico')" `
+    "/out:$(Join-Path $Payload 'LBR_DJ_Library_Manager.exe')" /reference:System.Windows.Forms.dll (Join-Path $PSScriptRoot 'Launcher.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Compilation du lanceur x64 échouée.' }
+
+New-Item -ItemType Directory -Force -Path (Join-Path $Payload 'Documentation') | Out-Null
+foreach ($Doc in @('GUIDE_UTILISATEUR.md', 'REKORDSYNC_ENGINE6.md', 'PERFORMANCE3_RAPPORT.md', 'CHANGELOG_PERFORMANCE3.md', 'ARCHITECTURE.md')) {
+    $From = Join-Path $Root "Documentation\$Doc"
+    if (Test-Path $From) { Copy-Item $From (Join-Path $Payload 'Documentation') }
+}
+Copy-Item (Join-Path $Root 'Licences') $Payload -Recurse
+Copy-Item (Join-Path $Root 'LICENSE') (Join-Path $Payload 'LICENSE.txt')
+
+# Self-checks with the copied private runtime only (-I: no user site, no environment).
+$RtPython = Join-Path $Runtime 'python.exe'
+& $RtPython -I -c "import sys,tkinter,PIL,mutagen,rbsync,pyrekordbox,sqlcipher3; assert sys.version_info[:2]==(3,13); print('Runtime privé OK', sys.version)"
+if ($LASTEXITCODE -ne 0) { throw 'Runtime copié inutilisable.' }
+$Status = '{}' | & $RtPython -s -X utf8 (Join-Path $App 'rekord_engine.py') status
+if ($LASTEXITCODE -ne 0 -or -not ($Status -match '"ok": true')) { throw "Moteur RekordSync non fonctionnel dans le runtime privé : $Status" }
+$Temp = Join-Path $Work 'selfcheck-profile'
+New-Item -ItemType Directory -Force -Path $Temp | Out-Null
+$OldLocal = $env:LOCALAPPDATA; $OldRoaming = $env:APPDATA
+try {
+    $env:LOCALAPPDATA = $Temp; $env:APPDATA = $Temp
+    $Proc = Start-Process -FilePath (Join-Path $Runtime 'pythonw.exe') -ArgumentList @('-I', '-B', "`"$(Join-Path $App 'start.pyw')`"", '--self-check') -WorkingDirectory $App -PassThru -Wait
+    if ($Proc.ExitCode -ne 0) { throw "Auto-test de démarrage de l'interface échoué (code $($Proc.ExitCode))." }
+} finally { $env:LOCALAPPDATA = $OldLocal; $env:APPDATA = $OldRoaming }
+
+$Freeze = & $Python -m pip freeze --all
+$Freeze | Set-Content -Encoding utf8 (Join-Path $Payload 'DEPENDANCES_INSTALLEES.txt')
+$Commit = (& git -C $Root rev-parse HEAD 2>$null)
+@{
+    version = $Version; runtime = 'Python ' + (& $Python -c 'import platform;print(platform.python_version())').Trim()
+    rbsync = '0.2.0'; pyrekordbox = '0.4.4'; sqlalchemy = '2.0.44'; sqlcipher3_wheels = '0.5.7'
+    rbsync_source_sha256 = (Get-FileHash (Join-Path $Root 'Licences\rbsync-source.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+    source_commit = "$Commit"; tests = $(if ($SkipTests) { 'skipped' } else { 'passed' })
+    windows_manual = 'pending (Product Owner)'; real_rekordbox_validation = 'pending (Product Owner)'
+    stable = $false
+} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Payload 'VERSIONS.json')
+Get-ChildItem $Payload -File -Recurse | ForEach-Object {
+    $h = Get-FileHash $_.FullName -Algorithm SHA256
+    "$($h.Hash.ToLowerInvariant())  $($_.FullName.Substring($Payload.Length + 1))"
+} | Set-Content -Encoding utf8 (Join-Path $Work "$Slug.files.sha256")
+Copy-Item (Join-Path $Work "$Slug.files.sha256") (Join-Path $Payload 'SHA256_FICHIERS.txt')
+
+$Zip = Join-Path $Distribution "$Slug.zip"
+if (Test-Path $Zip) { Remove-Item $Zip }
+Compress-Archive -Path $Payload -DestinationPath $Zip -CompressionLevel Optimal
+$ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
+"$ZipHash  $Slug.zip" | Set-Content -Encoding ascii "$Zip.sha256"
+Write-Host "Archive : $Zip"
+Write-Host "SHA-256 : $ZipHash"
+Write-Host 'Version de test (Beta) : validation Windows et Rekordbox réelle par le Product Owner encore requise.'

@@ -1,0 +1,94 @@
+name: PERFORMANCE 3.0 final qualification
+on:
+  push:
+    branches:
+      - feature/claude-performance-final
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine-cross-platform:
+    strategy:
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install pinned dependencies and bundled rbsync source
+        run: |
+          python -m pip install -r Build/requirements-windows.txt
+          python -m pip install --no-deps Licences/rbsync-source.zip
+      - name: Syntax validation
+        run: python -m compileall -q Sources_application Tests
+      - name: RekordSync Engine 6 synthetic tests
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -W ignore Tests/test_rekord_engine.py
+  windows-qualification:
+    needs: engine-cross-platform
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONIOENCODING: utf-8
+      LBR_TEST_MODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.16'
+          architecture: x64
+      - name: Provision hash-verified audio test tool
+        shell: pwsh
+        run: ./Build/prepare_ci_tools.ps1
+      - name: Build portable (pinned deps, full test gate, private runtime, self-checks, ZIP)
+        shell: pwsh
+        run: ./Build/build_portable.ps1 -AllowDownloads -Python313 (Get-Command python).Source
+      - name: Require every suite
+        shell: pwsh
+        run: |
+          $rows=@(Get-Content .build-portable/validation/summary.json -Raw | ConvertFrom-Json)
+          if ($rows.Count -ne 19 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Suite missing or failed' }
+          $audio=Get-Content .build-portable/validation/audio_formats.log -Raw
+          if ($audio -notmatch 'Ran 7 tests' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete' }
+      - name: Reproducible benchmark (synthetic 20 000 tracks)
+        shell: pwsh
+        run: python -W ignore Tests/benchmark_rekordsync.py --tracks 20000 --playlists 200 --out .build-portable/benchmark.json
+      - name: Dependency provenance and known vulnerabilities
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .security-evidence | Out-Null
+          python Build/audit_alpha_candidate.py .build-portable .security-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency security gate failed' }
+      - name: Upload logs and evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: performance3-evidence
+          path: |
+            .build-portable/validation/
+            .build-portable/benchmark.json
+            .build-portable/*.files.sha256
+            .security-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload portable Beta (unsigned, test PC only)
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LBR-PERFORMANCE-3.0-Beta-Windows-x64
+          path: |
+            Distribution/*.zip
+            Distribution/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

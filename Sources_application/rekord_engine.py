@@ -958,6 +958,88 @@ def tags_for(path: str) -> dict:
     return data
 
 
+# --------------------------------------------------------------------------- batch import
+
+class ContentImporter:
+    """Creates DjmdContent / DjmdArtist / DjmdAlbum / DjmdGenre rows with exactly the
+    fields pyrekordbox 0.4.4 add_content/add_artist/add_album/add_genre write, but checks
+    uniqueness against in-memory sets instead of an unindexed full-table query per row
+    (O(n) instead of O(n^2) for a 36 000-track rebuild)."""
+
+    def __init__(self, db):
+        from pyrekordbox.db6 import tables as T
+        self.db, self.T = db, T
+        self.content_ids = {str(i) for (i,) in db.query(T.DjmdContent.ID).all()}
+        self.file_ids = {str(i) for (i,) in db.query(T.DjmdContent.rb_file_id).all() if i is not None}
+        self.paths = {str(p) for (p,) in db.query(T.DjmdContent.FolderPath).all() if p}
+        self.catalog = {}
+        for kind, table in (("artist", T.DjmdArtist), ("album", T.DjmdAlbum), ("genre", T.DjmdGenre)):
+            ids, names = set(), {}
+            for i, name in db.query(table.ID, table.Name).all():
+                ids.add(str(i))
+                if name is not None and name not in names:
+                    names[name] = str(i)
+            self.catalog[kind] = (table, ids, names)
+        self.created = {"djmdArtist": set(), "djmdAlbum": set(), "djmdGenre": set()}
+        menu = db.get_menu_items(Name="TRACK").first()
+        device = db.get_device().first()
+        if menu is None or device is None:
+            raise EngineError("library_not_initialised",
+                              "La bibliothèque Rekordbox n'est pas initialisée (menu TRACK ou appareil absent). "
+                              "Ouvre puis ferme Rekordbox une fois avant de synchroniser.")
+        self.content_link, self.device_id, self.master_db_id = menu.rb_local_usn, device.ID, device.MasterDBID
+
+    @staticmethod
+    def _random_id(used: set) -> str:
+        import secrets
+        for _ in range(1_000_000):
+            buf = secrets.token_bytes(4)
+            value = ((buf[0] << 24) + (buf[1] << 16) + (buf[2] << 8) + buf[3]) >> 4  # 28-bit, as pyrekordbox
+            if value >= 100 and str(value) not in used:
+                used.add(str(value))
+                return str(value)
+        raise EngineError("id_generation", "Impossible de générer un identifiant libre.")
+
+    def catalog_id(self, kind: str, name: str) -> Optional[str]:
+        if not name:
+            return None
+        table, ids, names = self.catalog[kind]
+        if name in names:
+            return names[name]
+        new_id = self._random_id(ids)
+        values = {"ID": new_id, "Name": name, "UUID": str(uuid.uuid4())}
+        if kind == "artist":
+            values["SearchStr"] = None
+        elif kind == "album":
+            values.update(AlbumArtistID=None, ImagePath=None, Compilation=None, SearchStr=None)
+        self.db.add(table.create(**values))
+        names[name] = new_id
+        self.created[table.__tablename__].add(new_id)
+        return new_id
+
+    def add(self, path: str, **fields) -> str:
+        from pyrekordbox.db6.tables import FileType
+        source = Path(path)
+        if str(source) in self.paths:
+            raise EngineError("import_failed", "Morceau déjà présent dans la Collection : " + path)
+        try:
+            file_type = getattr(FileType, source.suffix.lstrip(".").upper())
+        except AttributeError as exc:
+            raise EngineError("import_failed", "Format non importable : " + path) from exc
+        content_id = self._random_id(self.content_ids)
+        file_id = self._random_id(self.file_ids)
+        today = _dt.date.today()
+        content = self.T.DjmdContent.create(
+            ID=content_id, UUID=str(uuid.uuid4()), ContentLink=self.content_link, DateCreated=today,
+            DeviceID=self.device_id, FileNameL=source.name, FileSize=source.stat().st_size,
+            FileType=file_type.value, FolderPath=str(source), HotCueAutoLoad="on",
+            MasterDBID=self.master_db_id, MasterSongID=content_id, StockDate=today, rb_file_id=file_id,
+            **fields)
+        self.db.add(content)
+        self.paths.add(str(source))
+        return content
+
+
 # --------------------------------------------------------------------------- journal
 
 def read_journal() -> Optional[dict]:
@@ -1400,24 +1482,10 @@ def _apply_plan(db, state: LibraryState, plan: SyncPlan, removal: List[str], xml
 
     reporter.phase("import", "Import des nouveaux morceaux dans la Collection…")
     new_content: Dict[str, str] = {}
-    catalog = {"djmdArtist": set(), "djmdAlbum": set(), "djmdGenre": set()}
-    cache = {"artist": {}, "album": {}, "genre": {}}
-
-    def catalog_id(kind: str, name: str):
-        if not name:
-            return None
-        if name in cache[kind]:
-            return cache[kind][name]
-        getter, adder = getattr(db, "get_" + kind), getattr(db, "add_" + kind)
-        obj = getter(Name=name).first()
-        if obj is None:
-            obj = adder(name)
-            catalog["djmd" + kind.capitalize()].add(str(obj.ID))
-        cache[kind][name] = str(obj.ID)
-        return cache[kind][name]
-
     items = sorted(plan.imports.items(), key=lambda kv: kv[1].casefold())
+    importer = ContentImporter(db) if items else None
     for i, (key, path) in enumerate(items, 1):
+        reporter.check_cancel()
         if not os.path.isfile(path):
             raise EngineError("source_changed", "Fichier disparu depuis l'aperçu : " + path)
         meta = tags_for(path)
@@ -1428,22 +1496,28 @@ def _apply_plan(db, state: LibraryState, plan: SyncPlan, removal: List[str], xml
             fields["TrackNo"] = meta["track"]
         if meta["comment"]:
             fields["Commnt"] = meta["comment"]
-        try:
-            content = db.add_content(path, **fields)
-        except Exception as exc:
-            raise EngineError("import_failed", "Import impossible : " + path, {"error": str(exc)}) from exc
         for kind, column in (("artist", "ArtistID"), ("album", "AlbumID"), ("genre", "GenreID")):
-            value = catalog_id(kind, meta[kind])
+            value = importer.catalog_id(kind, meta[kind])
             if value is not None:
-                setattr(content, column, value)
+                fields[column] = value
+        content = importer.add(path, **fields)
         new_content[key] = str(content.ID)
-        if i % 25 == 0 or i == len(items):
+        if i % 50 == 0 or i == len(items):
             reporter.progress(i, len(items), os.path.basename(path))
+    catalog = importer.created if importer else {"djmdArtist": set(), "djmdAlbum": set(), "djmdGenre": set()}
 
     reporter.phase("playlists", "Synchronisation du contenu et de l'ordre des playlists…")
     now = _dt.datetime.now()
     touched = []
     active = [p for p in plan.playlists if not p.blocked]
+    existing_targets = [p.playlist_id for p in active if p.playlist_id and p.changed]
+    rows_by_playlist: Dict[str, Dict[str, object]] = {}
+    for start in range(0, len(existing_targets), 500):  # one query per 500 playlists
+        chunk = existing_targets[start:start + 500]
+        for song in db.query(T.DjmdSongPlaylist).filter(T.DjmdSongPlaylist.PlaylistID.in_(chunk)).all():
+            rows_by_playlist.setdefault(str(song.PlaylistID), {})[str(song.ID)] = song
+    playlists_by_id = {str(pl.ID): pl for pl in db.query(T.DjmdPlaylist).filter(
+        T.DjmdPlaylist.ID.in_(existing_targets)).all()} if existing_targets else {}
     for i, p in enumerate(active, 1):
         pid = p.playlist_id or created_playlists.get(p.target_path)
         if pid is None:
@@ -1451,8 +1525,8 @@ def _apply_plan(db, state: LibraryState, plan: SyncPlan, removal: List[str], xml
         if not p.changed:
             reporter.progress(i, len(active), p.name)
             continue
-        playlist = db.get_playlist(ID=pid)
-        rows = {str(s.ID): s for s in db.query(T.DjmdSongPlaylist).filter_by(PlaylistID=str(pid)).all()}
+        playlist = playlists_by_id.get(str(pid)) or db.get_playlist(ID=pid)
+        rows = rows_by_playlist.get(str(pid), {})
         for sid in p.remove:
             db.delete(rows[sid])
         position = 0
@@ -1918,7 +1992,8 @@ def main(argv=None) -> int:
         pass
     reporter = Reporter(out, args.cancel_file)
     try:
-        raw = sys.stdin.read()
+        stream = getattr(sys.stdin, "buffer", None)
+        raw = stream.read().decode("utf-8-sig") if stream is not None else sys.stdin.read()
         request = json.loads(raw) if raw.strip() else {}
         result = run(args.operation, request, reporter)
         reporter.finish()

@@ -53,6 +53,7 @@ def main():
             ('historical_regression', root / 'Performance/test_regression.py', []),
             ('historical_invariants', root / 'Performance2/test_p2.py', []),
             ('capture_guard', root / 'Performance2/test_capture_guard.py', []),
+            ('rekordsync_engine', root / 'Tests/test_rekord_engine.py', []),
         ]
         if args.gui:
             jobs += [
@@ -62,6 +63,7 @@ def main():
                 ('historical_gui', root / 'Performance/test_gui.py', []),
                 ('historical_gui_p2', root / 'Performance2/test_gui_p2.py', []),
                 ('historical_shutdown', root / 'Performance2/test_shutdown.py', [str(root / 'Sources_application')]),
+                ('rekordsync_gui', root / 'Tests/test_rekordsync_v6_gui.py', []),
                 *[(f'workspace_{stage}', root / 'Tests/test_workspace_gui.py', [str(stage)]) for stage in (41, 45, 50)]
             ]
         for name, script, arguments in jobs:
