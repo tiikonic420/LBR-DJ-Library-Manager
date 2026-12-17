@@ -55,7 +55,15 @@ Commande : `python Tests/benchmark_rekordsync.py --tracks N --playlists P --out 
 
 L'import en masse a été optimisé (unicité contrôlée en mémoire au lieu d'une requête non indexée par morceau) ; la première version dépassait plusieurs minutes pour 50 000 imports.
 
-## 4. Restant à valider par le Product Owner (non simulable ici)
+## 4. Portable Windows x64 et sécurité des dépendances
+
+- `Build/build_portable.ps1 -AllowDownloads -WorkDir <chemin court> -OutDir <sortie>` : venv neuf, versions épinglées vérifiées, `pip check`, 19 suites (porte bloquante), runtime privé, lanceur recompilé, autocontrôles (runtime `-I`, moteur `status`, `start.pyw --self-check` sur profil isolé).
+- Archive `LBR_DJ_Library_Manager_PERFORMANCE_3.0_Beta_1_Windows_x64.zip` (47,2 Mo, 3 814 fichiers) ; SHA-256 dans le fichier `.zip.sha256` livré à côté.
+- Archive extraite : inventaire SHA-256 complet sans écart ; `LBR_DJ_Library_Manager.exe` démarre la fenêtre « LBR DJ Library Manager — PERFORMANCE 3.0 Beta 1 » (profil isolé, sans accès à une bibliothèque Rekordbox réelle).
+- `Build/audit_alpha_candidate.py` : provenance PyPI conforme, **0 vulnérabilité connue** (OSV) pour les 16 paquets installés.
+- Programme non signé (pas de certificat payant) : SmartScreen peut afficher un avertissement. Aucune protection Windows n'a été désactivée.
+
+## 5. Restant à valider par le Product Owner (non simulable ici)
 
 1. Bibliothèque Rekordbox **7.3.0.0379 réelle** sur le PC de test, après sauvegarde native : analyse, synchronisation, réouverture dans Rekordbox, contrôle des Hot Cues/Beatgrids.
 2. Cas réel des 11 orphelins XML et de l'écart 7.3.0 / 7.2.19.

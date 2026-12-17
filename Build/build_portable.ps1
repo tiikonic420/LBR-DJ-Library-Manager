@@ -2,7 +2,8 @@
     [switch]$AllowDownloads,
     [switch]$SkipTests,
     [string]$Python313 = '',
-    [string]$WorkDir = ''  # short path if the checkout is deep (MAX_PATH)
+    [string]$WorkDir = '',  # short path if the checkout is deep (MAX_PATH)
+    [string]$OutDir = ''
 )
 # PERFORMANCE 3.0 — reproducible portable Windows x64 build (no MSI, no signature).
 # 1. isolated Python 3.13 venv with the pinned requirements and the bundled rbsync source
@@ -18,7 +19,7 @@ $Python = Join-Path $Venv 'Scripts\python.exe'
 $Version = (Get-Content (Join-Path $Root 'Sources_application\release_info.py') | Select-String "VERSION = '(.+)'").Matches[0].Groups[1].Value
 $Slug = 'LBR_DJ_Library_Manager_' + ($Version -replace '[^A-Za-z0-9.]+', '_') + '_Windows_x64'
 $Payload = Join-Path $Work $Slug
-$Distribution = Join-Path $Root 'Distribution'
+$Distribution = if ($OutDir) { $OutDir } else { Join-Path $Root 'Distribution' }
 if (Test-Path $Payload) { throw "Le dossier $Payload existe déjà : supprimez .build-portable pour une compilation neuve." }
 New-Item -ItemType Directory -Force -Path $Work, $Distribution | Out-Null
 
