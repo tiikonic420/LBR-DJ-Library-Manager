@@ -152,6 +152,13 @@ class TableSort(unittest.TestCase):
 
 
 class HomePage(unittest.TestCase):
+    def tearDown(self):
+        # Two main windows are created in this process (one per test). The objects of a finished
+        # window must be freed here, on the main thread: freed later by the garbage collector in a
+        # worker thread of the next window, a Tk variable tried to reach the stopped coordinator of
+        # the first window and blocked (seen once in four runs). The product has one window only.
+        import gc
+        gc.collect()
     def test_module_status_card_and_versions(self):
         import rekordsync_v5_0_6 as rb
         import rekordbox_serato_v1_4 as se

@@ -65,7 +65,14 @@ Trois builds ont été nécessaires après le premier build réussi (corrections
    jamais inactive : boucle de mise en page de l'accueil à la largeur d'ouverture de la machine
    GitHub (écran de 1024 px). Défaut réel introduit en RC1, corrigé (AUDIT_FINAL_RC1.md, A9) et
    couvert par un nouveau test qui échoue sur l'ancien code.
-4. Build final : voir le rapport de livraison (27 suites réussies, sinon pas de paquet), et CI GitHub.
+4. 5e build et CI GitHub (0230f2c) : les 3 suites bloquées passent sur GitHub (correction A9
+   confirmée). `product_status` échoue, en local comme sur GitHub, une fois sur quatre environ :
+   défaut du nouveau test, pas de l'application. Le test ouvre deux fenêtres principales dans le
+   même processus ; les objets de la première, libérés plus tard dans un thread de la seconde,
+   attendaient un coordinateur déjà arrêté. Le test libère maintenant ces objets à la fin de
+   chaque test (comme `test_rekordsync_v6_gui`) ; aucun contrôle retiré. 6 rejeux sur 6 réussis
+   dans l'environnement du build.
+5. Build final : voir le rapport de livraison (27 suites réussies, sinon pas de paquet), et CI GitHub.
 
 Aucun test n'a été supprimé ni affaibli pour obtenir ces résultats.
 
