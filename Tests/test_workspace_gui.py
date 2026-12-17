@@ -1,4 +1,10 @@
-"""Real Tk integration, synthetic data and isolated configuration."""
+"""Integrated library / backup / history spaces: real Tk, synthetic data, isolated profile.
+
+PERFORMANCE 3.0 Beta 2: the former "Bibliothèque et sécurité" window became three
+integrated spaces. The same functional checks as before (search, quality, batch
+preview read-only, confirmed batch, backups readable, cooperative cancellation) now
+run against those spaces, at the display scale given as argument (100, 150, 200).
+"""
 import json
 import os
 from pathlib import Path
@@ -6,21 +12,24 @@ import sys
 import tempfile
 import time
 import wave
-from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
-stage = int(sys.argv[1]) if len(sys.argv) > 1 else 50
+scale = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+if scale in (41, 45, 50):  # historical stage arguments
+    scale = {41: 100, 45: 150, 50: 200}[scale]
 source = root / 'Sources_application'
 sys.path[:0] = [str(source), str(source / 'modules')]
 temp = tempfile.TemporaryDirectory(prefix='lbr_gui_workspace_')
 for key in ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'):
     os.environ[key] = temp.name
-import release_info
-release_info.STAGE = stage
+os.environ['LBR_UI_SCALE'] = str(scale / 100)
 import rekordsync_v5_0_6 as rb
 import rekordbox_serato_v1_4 as se
 rb.rbsync_python = lambda: None
 se.find_serato_roots = lambda: []
 from LBR_DJ_Library_Manager_FINAL import LBRManager
+import studio_dialogs
+dialogs = []
+studio_dialogs.StudioDialogs.show = lambda self, title, message, **k: dialogs.append((title, message)) or (k.get('choices') or (('', None),))[-1][1]
 app = LBRManager()
 errors, checks = [], []
 app.report_callback_exception = lambda *args: errors.append(str(args))
@@ -42,39 +51,21 @@ def settle():
     raise AssertionError('Task timeout')
 
 try:
+    check('scale_applied', abs(app.ui_factor - scale / 100) < 0.02)
     for page in app.nav:
         app.show_page(page)
         settle()
-    check('four_legacy_engines_open', len(app.apps) == 4)
-
-    # Wait for the automatic Serato startup scheduled by its Tk page.
-    # This prevents it from competing with synthetic Workspace tasks.
-    if 'Serato' in app.apps:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            app.update()
-            rows = w.journal.list()
-            serato_finished = any(
-                t['title'] == 'Chargement Serato'
-                and t['state'] in ('completed', 'failed', 'cancelled')
-                for t in rows
-            )
-            if serato_finished and not app.hub.busy and app.hub.messages.empty():
-                break
-            time.sleep(.002)
-        else:
-            raise AssertionError('Serato startup timeout')
-
-    w.open()
-    app.update()
-    check('stage_tabs', len(w.tabs) == (5 if stage == 41 else 7 if stage == 45 else 9))
+    check('four_engines_open', set(app.apps) == set(app.engines))
+    check('three_integrated_spaces', set(app.spaces) == {'Bibliotheque', 'Sauvegardes', 'Historique'})
+    check('no_separate_workspace_window', w.window is None)
+    lib, backups, history = (app.spaces[k] for k in ('Bibliotheque', 'Sauvegardes', 'Historique'))
     identities = {key: id(value) for key, value in app.pages.items()}
     for mode in ('clair', 'sombre'):
         app.set_theme(mode)
-        app.theme_scope(w.window)
+        app.show_page('Bibliotheque')
         app.update()
-        check('workspace_notebook_'+mode, w.notebook.cget('style') == mode+'.TNotebook' and app.style.lookup(mode+'.TNotebook.Tab', 'background', ('selected',)) == app.colors['blue'])
-    check('legacy_pages_reused_with_workspace', identities == {key: id(value) for key, value in app.pages.items()})
+        check('library_follows_palette_' + mode, str(lib.segment.buttons['overview'].cget('style')).startswith(mode + '.'))
+    check('pages_reused', identities == {key: id(value) for key, value in app.pages.items()})
     music = Path(temp.name) / 'synthetic_music'
     music.mkdir()
     wav = music / 'LBR - ÉTÉ.wav'
@@ -88,35 +79,63 @@ try:
     w.submit('Synthetic progress', lambda: (w.progress(1, 2), w.progress(2, 2)))
     settle()
     check('durable_completed_task', any(t['state'] == 'completed' and t['done'] == 2 for t in w.journal.list()))
-    if stage >= 45:
-        w.submit('Index synthetic', lambda: w.catalogue.index(w.roots, w.checkpoint, w.progress))
-        settle()
-        w.search(0)
-        settle()
-        check('paginated_search_in_gui', len(w.result_tree.get_children()) == 1)
-        w.result_tree.selection_set('0')
-        w.quality()
-        settle()
-        check('quality_report_generated', isinstance(w.last_report, list) and not w.last_report[0]['error'])
-    if stage >= 50:
-        w.batch_vars['field'].set('title')
-        w.batch_vars['action'].set('set')
-        w.batch_vars['value'].set('ÉTÉ')
-        w.prepare_batch()
-        settle()
-        check('batch_preview_is_read_only', wav.read_bytes() == original and len(w.plan['changes']) == 1)
-        # Only synthetic fixture writes are confirmed by this test.
-        w.confirm_plan = lambda plan: True
-        w.commit_batch()
-        settle()
-        import tag_engine
-        check('confirmed_batch_reaches_tag_engine', tag_engine.read_tags(str(wav))['title'] == 'ÉTÉ')
-        w.wizard()
-        app.update()
-        check('wizard_opens_without_automatic_music_write', tag_engine.read_tags(str(wav))['title'] == 'ÉTÉ')
-    w.refresh_backups()
+    lib.show_section('roots')
+    lib.index()
     settle()
-    check('backups_view_readable', w.backup_tree.winfo_exists())
+    check('index_report_dialog', any(t == 'Indexation terminée' for t, _ in dialogs))
+    lib.show_section('overview')
+    for _ in range(50):
+        app.update(); time.sleep(.01)
+    check('overview_counts_real_index', lib.kpi['tracks'].value.cget('text') == '1')
+    lib.show_section('search')
+    lib.search(0)
+    settle()
+    check('paginated_search_in_gui', len(lib.search_table.tree.get_children()) == 1)
+    lib.search_table.tree.selection_set(lib.search_table.tree.get_children()[0])
+    lib.quality_selected()
+    settle()
+    check('quality_report_generated', isinstance(w.last_report, list) and not w.last_report[0]['error'])
+    check('quality_table_filled', len(lib.quality_table.tree.get_children()) == 1)
+    lib.show_section('search')
+    lib.search_table.tree.selection_set(lib.search_table.tree.get_children()[0])
+    lib.show_section('batch')
+    lib.batch_vars['field'].set('title')
+    lib.batch_vars['action'].set('Remplacer la valeur')
+    lib.batch_vars['value'].set('ÉTÉ')
+    previews = []
+    w.confirm_plan = lambda plan: previews.append(plan) or False
+    lib.prepare_batch()
+    settle()
+    check('batch_preview_is_read_only', wav.read_bytes() == original and len(previews[0]['changes']) == 1)
+    # Only synthetic fixture writes are confirmed by this test.
+    w.confirm_plan = lambda plan: True
+    lib.prepare_batch()
+    settle()
+    deadline = time.monotonic() + 30  # the confirmed write is chained after the preview task
+    while time.monotonic() < deadline and not any(t['title'] == 'Appliquer les tags' and t['state'] != 'running' for t in w.journal.list()):
+        app.update(); time.sleep(.01)
+    settle()
+    import tag_engine
+    check('confirmed_batch_reaches_tag_engine', tag_engine.read_tags(str(wav))['title'] == 'ÉTÉ')
+    for section in ('duplicates', 'missing', 'playlists'):
+        lib.show_section(section)
+        app.update()
+    lib.run_duplicates()
+    settle()
+    lib.run_missing()
+    settle()
+    check('analyses_persisted_for_dashboard', set(w.config['analyses']['counts']) == {'duplicates', 'missing'})
+    app.show_page('Sauvegardes')
+    backups.refresh(False)
+    settle()
+    labels = {r['kind'] for r in backups.rows}
+    check('backups_centre_lists_batch_backup', 'Tags par lots' in labels)
+    check('backup_rows_have_version', all(r['version'] for r in backups.rows if r['source'] == 'store'))
+    app.show_page('Historique')
+    history.refresh()
+    for _ in range(80):
+        app.update(); time.sleep(.01)
+    check('history_lists_operations', len(history.table.tree.get_children()) >= 5)
     # A cancellation is cooperative and recorded; it does not kill the worker.
     def cancelled():
         w.cancel.set()
@@ -130,4 +149,4 @@ finally:
     if not app.hub.busy:
         app.hub.shutdown()
         app.destroy()
-print(json.dumps({'stage': stage, 'passed': len(checks), 'checks': checks, 'errors': errors}, ensure_ascii=False, indent=2))
+print(json.dumps({'scale': scale, 'passed': len(checks), 'checks': checks, 'errors': errors}, ensure_ascii=False, indent=2))

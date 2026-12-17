@@ -40,6 +40,7 @@ class LBRManager(core.LBRManager):
     @property
     def colors(self):return PALETTES[self.mode]
     def __init__(self):
+        self.spaces={}
         super().__init__()
         self._open_windows=set()
         self.bind_all('<Map>',self.on_widget_map,add='+')
@@ -163,7 +164,7 @@ class LBRManager(core.LBRManager):
         try:
             if key in SPACE_PAGES:
                 name,cls=SPACE_PAGES[key]
-                app=getattr(importlib.import_module(name),cls)(body,self);app.pack(fill='both',expand=True);self.apps[key]=app
+                app=getattr(importlib.import_module(name),cls)(body,self);app.pack(fill='both',expand=True);self.spaces[key]=app
             else:
                 module=importlib.import_module(ENGINES[key][0])
                 self.prepare_module(key,module)
@@ -177,7 +178,7 @@ class LBRManager(core.LBRManager):
                 self.hub.register(app)
             self.scale_trees(body)
         except Exception as e:
-            self.apps.pop(key,None)
+            self.apps.pop(key,None);self.spaces.pop(key,None)
             for widget in body.winfo_children():widget.destroy()
             box=panel(body,'Impossible de charger cet outil')
             label(box,str(e),wraplength=750)

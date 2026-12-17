@@ -27,6 +27,8 @@ if log_path.exists() and log_path.stat().st_size>3*1024*1024:
 log = open(LOG_DIR / 'application.log', 'a', encoding='utf-8', buffering=1)
 sys.stdout = sys.stderr = log
 try:
+    import lbr_design
+    lbr_design.enable_dpi_awareness()  # crisp rendering at 125/150/200 % Windows scaling
     from LBR_DJ_Library_Manager_FINAL import LBRManager
     app = LBRManager()
     app.iconbitmap(str(ROOT / 'assets' / 'lbr.ico'))

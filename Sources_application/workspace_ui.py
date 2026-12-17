@@ -150,7 +150,7 @@ class Workspace:
     def open(self, section=None):
         """Former window entry point: shows the integrated library space."""
         self.app.show_page('Bibliotheque')
-        page = self.app.apps.get('Bibliotheque')
+        page = getattr(self.app, 'spaces', {}).get('Bibliotheque')
         if page is not None and section:
             page.show_section(section)
 

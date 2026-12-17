@@ -69,6 +69,13 @@ class SpacePage(ttk.Frame):
     def submit(self, title, work, done=None):
         self.workspace.submit(title, work, done)
 
+    def when_free(self, fn, *args):
+        """Run ``fn`` once the coordinator has finished the current task (chained steps)."""
+        if self.app.hub.busy or self.app.hub.deferred:
+            self.after(30, self.when_free, fn, *args)
+        else:
+            fn(*args)
+
 
 # =============================================================================
 # Bibliothèque intelligente
@@ -648,7 +655,7 @@ class LibraryPage(SpacePage):
                 messagebox.showinfo("Tags par lots", "Aucun tag ne changerait avec cette transformation.", parent=self.app)
                 return
             if ws.confirm_plan(plan):
-                self.commit_batch()
+                self.when_free(self.commit_batch)
         self.submit("Préparer les tags", lambda: batch_plan(paths, [transform], ws.roots, ws.checkpoint), done)
 
     def commit_batch(self):

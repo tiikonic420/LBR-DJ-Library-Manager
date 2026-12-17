@@ -193,8 +193,8 @@ def install(key, module, workspace):
         module.App.make_backup = crates_backup
         def restore(controller):
             # Common workspace supports selective conflict-checked restoration.
-            workspace.app.hub.ui(workspace.open)
-            workspace.app.hub.ui(module.messagebox.showinfo, 'Restauration protégée', 'Utilise Bibliothèque et sécurité → Sauvegardes pour choisir et vérifier les fichiers à restaurer.')
+            workspace.app.hub.ui(workspace.open_backups)
+            workspace.app.hub.ui(module.messagebox.showinfo, 'Restauration protégée', 'Choisis la sauvegarde « Crates Serato » dans Sauvegardes et récupération : les fichiers sont vérifiés (SHA-256) et les conflits contrôlés avant toute restauration.')
         module.App.restore_last_backup = restore
 
     if key == 'RekordSync':

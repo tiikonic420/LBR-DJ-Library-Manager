@@ -150,8 +150,9 @@ class Dashboard(ttk.Frame):
             ttk.Label(row, text=title, style="Body.TLabel").pack(side="left")
             ttk.Label(row, text=version, style="Small.TLabel").pack(side="left", padx=D.px(self, 6))
             self.module_rows[key] = D.badge(row, "Prêt", "neutral", side="right")
-        D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. Le transfert des Hot Cues "
-                 "et des boucles vers les WAV n'est pas pris en charge : leurs marqueurs sont ignorés et signalés.", "warn")
+        D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. "
+                 "Hot Cues / Saved Loops WAV sont ignorés. Le transfert de leurs marqueurs n'est pas pris en charge ; "
+                 "chaque fichier concerné est signalé dans le rapport.", "warn")
         self.bind("<Map>", lambda e: self.refresh_data() if e.widget is self else None, add="+")
 
     def _modules(self):

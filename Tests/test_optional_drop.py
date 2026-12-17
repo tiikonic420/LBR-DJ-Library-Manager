@@ -51,13 +51,16 @@ class OptionalDrop(unittest.TestCase):
         self.assertIsNone(self.app.workspace.window)
         self.assertFalse(self.app.workspace.config.get('onboarded',False))
     def test_02_basic_and_advanced_tools_remain_available(self):
+        # Beta 2: the former window is replaced by integrated spaces; every tool stays reachable.
         w=self.app.workspace;w.open();self.flush()
-        visible=lambda:[name for name,frame in w.tabs.items() if w.notebook.tab(frame,'state')!='hidden']
-        self.assertEqual(visible(),['Accueil','Dossiers','Sauvegardes','Tâches'])
-        self.assertTrue(w.backup_tree.winfo_exists())
-        w.toggle_advanced();self.assertEqual(len(visible()),9)
-        w.toggle_advanced();self.assertEqual(len(visible()),4)
-        w.window.event_generate('<<Noop>>');w.window.destroy();w.window=None;self.flush()
+        self.assertIsNone(w.window)
+        self.assertEqual(self.app.current,'Bibliotheque')
+        library=self.app.spaces['Bibliotheque']
+        self.assertEqual([k for k,_ in library.SECTIONS],['overview','search','duplicates','missing','quality','playlists','batch','roots'])
+        for key,_ in library.SECTIONS:library.show_section(key);self.flush()
+        w.open_backups();self.flush();self.assertEqual(self.app.current,'Sauvegardes')
+        self.assertTrue(self.app.spaces['Sauvegardes'].table.winfo_exists())
+        self.app.show_page('Historique');self.flush();self.assertTrue(self.app.spaces['Historique'].table.winfo_exists())
         self.assertIsNotNone(w.journal);self.assertIsNotNone(w.store)
     def test_03_native_drop_reads_only_explicit_audio_and_keeps_pending(self):
         a=str(self.music/'A.wav');b=str(self.music/'B.wav')

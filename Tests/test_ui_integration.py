@@ -1,0 +1,204 @@
+"""Beta 2 UI integration: LBR dialogs, secondary windows, scaling, small and multiple screens.
+
+Real Tk, isolated synthetic profile, no DJ library. Argument: display scale in %
+(100, 125, 150, 200), applied through Tk scaling exactly as Windows DPI would.
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+
+ROOT = Path(__file__).resolve().parents[1]
+SCALE = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+sys.path[:0] = [str(ROOT / "Sources_application"), str(ROOT / "Sources_application" / "modules")]
+TEMP = tempfile.TemporaryDirectory(prefix="lbr-ui-")
+for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+    os.environ[key] = TEMP.name
+os.environ["LBR_UI_SCALE"] = str(SCALE / 100)
+os.environ["LBR_RS_HOME"] = str(Path(TEMP.name) / "rs-home")
+os.environ["LBR_RS_BACKUPS"] = str(Path(TEMP.name) / "rs-backups")
+import rekordbox_serato_v1_4 as se
+se.find_serato_roots = lambda: []
+import studio_dialogs
+import lbr_design as D
+from LBR_DJ_Library_Manager_FINAL import LBRManager
+
+app = LBRManager()
+errors, checks = [], []
+app.report_callback_exception = lambda *a: errors.append(str(a))
+
+
+def check(name, value):
+    if not value:
+        raise AssertionError(name)
+    checks.append(name)
+
+
+def pump(predicate, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.update()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def toplevels():
+    return [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()]
+
+
+def buttons(win):
+    out, stack = [], [win]
+    while stack:
+        w = stack.pop()
+        stack.extend(w.winfo_children())
+        if isinstance(w, ttk.Button):
+            out.append(w)
+    return out
+
+
+def fully_inside(win, area):
+    left, top, right, bottom = area
+    x, y, w, h = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
+    return x >= left - 1 and y >= top - 1 and x + w <= right + 1 and y + h <= bottom + 1
+
+
+def buttons_visible(win):
+    wy, wh, wx, ww = win.winfo_rooty(), win.winfo_height(), win.winfo_rootx(), win.winfo_width()
+    for b in buttons(win):
+        if not b.winfo_ismapped():
+            continue
+        if b.winfo_rooty() + b.winfo_height() > wy + wh + 1 or b.winfo_rootx() + b.winfo_width() > wx + ww + 1:
+            return False
+    return True
+
+
+def answer_next(label, then=None):
+    """Click the dialog button ``label`` as soon as the modal appears."""
+    def poll():
+        for win in toplevels():
+            for b in buttons(win):
+                if b.winfo_ismapped() and str(b.cget("text")) == label:
+                    if then:
+                        then(win)
+                    b.invoke()
+                    return
+        app.after(20, poll)
+    app.after(20, poll)
+
+
+def entry_of(win):
+    stack = [win]
+    while stack:
+        w = stack.pop()
+        stack.extend(w.winfo_children())
+        if isinstance(w, ttk.Entry):
+            return w
+
+
+try:
+    app.update()
+    check("scale_factor", abs(app.ui_factor - SCALE / 100) < 0.02)
+    from tkinter import messagebox, simpledialog
+    check("messagebox_routed", all(getattr(getattr(messagebox, n), "_lbr", False) for n in (
+        "showinfo", "showwarning", "showerror", "askyesno", "askokcancel", "askyesnocancel", "askquestion", "askretrycancel")))
+    check("simpledialog_routed", all(getattr(getattr(simpledialog, n), "_lbr", False) for n in ("askstring", "askinteger", "askfloat")))
+
+    # Return values identical to tkinter's contracts, and dialogs themed by the active palette.
+    seen = {}
+    answer_next("Fermer", lambda w: seen.setdefault("style", str(buttons(w)[0].cget("style"))))
+    check("showinfo_returns_ok", messagebox.showinfo("Synchronisation terminée", "Texte") == "ok")
+    check("dialog_follows_theme", seen.get("style", "").startswith(app.mode + "."))
+    answer_next("Oui")
+    check("askyesno_true", messagebox.askyesno("Question", "Oui ou non ?") is True)
+    answer_next("Non")
+    check("askyesno_false", messagebox.askyesno("Question", "Oui ou non ?") is False)
+    answer_next("Annuler")
+    check("askyesnocancel_none", messagebox.askyesnocancel("Question", "?") is None)
+    answer_next("Oui")
+    check("askquestion_yes", messagebox.askquestion("Question", "?") == "yes")
+    answer_next("OK")
+    check("askokcancel_true", messagebox.askokcancel("Question", "?") is True)
+    answer_next("Valider", lambda w: entry_of(w).insert("end", " — édité"))
+    check("askstring_value", simpledialog.askstring("Renommage", "Modèle", initialvalue="{artist}") == "{artist} — édité")
+    answer_next("Valider", lambda w: (entry_of(w).delete(0, "end"), entry_of(w).insert(0, "42")))
+    check("askinteger_value", simpledialog.askinteger("Nombre", "Valeur") == 42)
+    answer_next("Annuler")
+    check("askstring_cancel", simpledialog.askstring("Renommage", "Modèle") is None)
+
+    # Dialog raised from the coordinator's worker thread (legacy controllers do this).
+    result = {}
+    def worker():
+        result["value"] = messagebox.askyesno("Depuis le coordinateur", "Confirmer ?")
+    answer_next("Oui")
+    app.hub.run("Test", "Dialogue depuis le coordinateur", worker)
+    pump(lambda: "value" in result and not app.hub.busy)
+    check("dialog_from_worker_thread", result.get("value") is True)
+
+    # Secondary windows on a small screen: everything stays inside, buttons visible.
+    real_area = studio_dialogs.work_area
+    for name, area in [("small_1024x600", (0, 0, 1024, 600)), ("hd_1366x728", (0, 0, 1366, 728)),
+                       ("second_screen_left", (-1920, 0, 0, 1040))]:
+        studio_dialogs.work_area = lambda parent, a=area: a
+        if name == "second_screen_left":
+            app.geometry(f"1200x800+{-1900}+20")
+        else:
+            app.geometry(f"{min(1000, area[2] - 20)}x{min(560, area[3] - 40)}+10+10")
+        app.update()
+        long_text = "\n".join(f"Ligne {i} : un message long qui doit défiler sans cacher les boutons." for i in range(80))
+        holder = {}
+        answer_next("Confirmer", lambda w: holder.update(inside=fully_inside(w, area), visible=buttons_visible(w)))
+        messagebox.askyesno("Confirmation", long_text) if False else studio_dialogs.StudioDialogs(app).confirm(
+            "Confirmation longue", long_text, "Confirmer")
+        check(f"{name}_confirm_inside", holder.get("inside"))
+        check(f"{name}_confirm_buttons_visible", holder.get("visible"))
+        plan = {"module": "Test", "changes": [{"path": f"C:/Musique/{i}.mp3", "before": {"genre": "A"}, "after": {"genre": "B"}}
+                                              for i in range(300)], "skipped": ["x"] * 30}
+        answer_next("Annuler", lambda w: holder.update(p_inside=fully_inside(w, area), p_visible=buttons_visible(w)))
+        check(f"{name}_preview_cancel_returns_false", D.PreviewDialog(app, plan).result() is False)
+        check(f"{name}_preview_inside", holder.get("p_inside"))
+        check(f"{name}_preview_buttons_visible", holder.get("p_visible"))
+        report = D.ReportWindow(app, {"tracks": 12, "changes": plan["changes"]}, "Rapport")
+        app.update()
+        check(f"{name}_report_inside", fully_inside(report.window.win, area))
+        check(f"{name}_report_buttons_visible", buttons_visible(report.window.win))
+        report.window.close()
+    studio_dialogs.work_area = real_area
+    app.geometry("1280x820+20+20")
+    app.update()
+
+    # Every space opens, in both themes, with no hidden action at this scale.
+    for mode in ("sombre", "clair"):
+        app.set_theme(mode)
+        for key in app.nav:
+            app.show_page(key)
+            pump(lambda: not app.hub.busy, 10)
+            page = app.pages[key]
+            check(f"{mode}_{key}_mapped", page.winfo_ismapped())
+    rekord = app.ensure_module("RekordSync")
+    from rekordsync_v6 import BackupWindow
+    window = BackupWindow(rekord)
+    pump(lambda: not app.hub.busy, 20)
+    check("rekordsync_backups_window_inside", fully_inside(window.win, studio_dialogs.work_area(app)))
+    check("rekordsync_backups_buttons_visible", buttons_visible(window.win))
+    window.win.destroy()
+    # Theme switch while a secondary window is open.
+    lbrwin = D.LBRWindow(app, "Fenêtre test", subtitle="Sous-titre").show()
+    b = lbrwin.action("Fermer", lbrwin.close)
+    app.update()
+    app.set_theme("sombre")
+    app.update()
+    check("open_window_rethemed", str(b.cget("style")).startswith("sombre."))
+    lbrwin.close()
+    check("no_callback_error", not errors)
+finally:
+    if not app.hub.busy:
+        app.hub.shutdown()
+        app.destroy()
+print(json.dumps({"scale": SCALE, "passed": len(checks), "checks": checks, "errors": errors}, ensure_ascii=False, indent=2))

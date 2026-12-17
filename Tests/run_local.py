@@ -64,7 +64,8 @@ def main():
                 ('historical_gui_p2', root / 'Performance2/test_gui_p2.py', []),
                 ('historical_shutdown', root / 'Performance2/test_shutdown.py', [str(root / 'Sources_application')]),
                 ('rekordsync_gui', root / 'Tests/test_rekordsync_v6_gui.py', []),
-                *[(f'workspace_{stage}', root / 'Tests/test_workspace_gui.py', [str(stage)]) for stage in (41, 45, 50)]
+                *[(f'workspace_scale_{scale}', root / 'Tests/test_workspace_gui.py', [str(scale)]) for scale in (100, 150, 200)],
+                *[(f'ui_integration_{scale}', root / 'Tests/test_ui_integration.py', [str(scale)]) for scale in (100, 125, 150, 200)],
             ]
         for name, script, arguments in jobs:
             code = 'import sys,runpy;vendor=sys.argv.pop(1);sys.path.append(vendor) if vendor else None;target=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(target,run_name="__main__")'

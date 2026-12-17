@@ -15,7 +15,9 @@ from mutagen.id3 import ID3,TXXX,APIC
 class Checks(unittest.TestCase):
  def test_only_presentation_file_changed(self):
   for p in BASE.rglob('*.py'):
-   if p.name not in {'design_system.py','LBR_DJ_Library_Manager_FINAL.py'}:
+   # Presentation-only files. dashboard.py joined in PERFORMANCE 3.0 Beta 2 (requested
+   # dashboard redesign); its WAV safety notice stays pinned verbatim by the WAV test below.
+   if p.name not in {'design_system.py','LBR_DJ_Library_Manager_FINAL.py','dashboard.py'}:
     reference=ROOT/'Reference_FINAL/modules'/p.name if p.name=='rekordsync_v5_0_6.py' and (ROOT/'Reference_FINAL').exists() else p
     actual=(NEW/p.relative_to(BASE)).read_text(encoding='utf-8')
     if p.name=='task_hub.py':
