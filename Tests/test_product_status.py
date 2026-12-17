@@ -249,6 +249,62 @@ class HomePage(unittest.TestCase):
                 app.hub.shutdown()
                 app.destroy()
 
+    def test_home_page_settles_at_every_window_width(self):
+        """RC1 regression (GitHub CI hang): at some window widths the home page grids flipped by one
+        pixel forever and the window never became idle. Scale 100 %, as on the CI machine. Events are
+        processed in bounded passes, so a layout loop fails here instead of hanging."""
+        # rbsync is left available (as on the CI machine): the RekordSync tile then shows the long
+        # « LBR RekordSync → Tester la compatibilité » text that took part in the loop.
+        import rekordbox_serato_v1_4 as se
+        se.find_serato_roots = lambda: []
+        from LBR_DJ_Library_Manager_FINAL import LBRManager
+        previous = os.environ.get("LBR_UI_SCALE")
+        os.environ["LBR_UI_SCALE"] = "1.0"
+        try:
+            app = LBRManager()
+        finally:
+            if previous is None:
+                os.environ.pop("LBR_UI_SCALE", None)
+            else:
+                os.environ["LBR_UI_SCALE"] = previous
+        def pump(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                app.tk.dooneevent(2)      # DONT_WAIT: never blocks, never loops forever
+        try:
+            app.show_page("Accueil")
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not app.dashboard.module_rows:
+                pump(.05)
+            dash = app.dashboard
+            app.geometry("980x740")
+            pump(1.5)                     # start-up data (status, KPIs) arrives first
+            counts = {"n": 0}
+            who = []
+            # The containers keep their size; their columns (and so their children) are what flip.
+            for widget in [c for host in (dash.grid_host, dash.kpi_host, dash.tiles) for c in host.winfo_children()]:
+                widget.bind("<Configure>", lambda e, w=widget: (counts.__setitem__("n", counts["n"] + 1),
+                            who.append((str(w)[-40:], e.width, e.height))), add="+")
+            looping = []
+            for width in sorted({1004, 1028, *range(980, 1500, 6)}):
+                app.geometry(f"{width}x740")
+                # Settled = one quiet 0.3 s window (no <Configure> at all) within 3 s. Delayed redraws
+                # may still move widgets once; a layout loop never leaves a quiet window.
+                pump(.35)
+                quiet = False
+                for _ in range(10):
+                    counts["n"] = 0
+                    who.clear()
+                    pump(.3)
+                    if counts["n"] == 0:
+                        quiet = True
+                        break
+                if not quiet:
+                    looping.append((width, counts["n"], who[:6]))
+            self.assertEqual(looping, [], "mise en page de l'accueil jamais stable à ces largeurs")
+        finally:
+            app.hub.shutdown()
+            app.destroy()
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+
+if __name__ == "__main__":    unittest.main(verbosity=2)

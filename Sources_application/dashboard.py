@@ -151,8 +151,13 @@ class Dashboard(ttk.Frame):
         app = self.app
         grid = ttk.Frame(self, style="App.TFrame")
         grid.pack(fill="both", expand=True, pady=(D.px(self, 12), 0))
-        grid.columnconfigure(0, weight=3, uniform="dash")
-        grid.columnconfigure(1, weight=2, uniform="dash")
+        # RC1: the 3/5 - 2/5 split is computed from the available width only. With a "uniform"
+        # grid the split also followed the requested width of the wrapped labels, which itself
+        # follows the split: at some window widths the columns flipped by one pixel forever and
+        # the window never became idle (GitHub CI hang). A fixed split cannot loop.
+        grid.columnconfigure(0, weight=0)
+        grid.columnconfigure(1, weight=0)
+        grid.bind("<Configure>", self._split_columns, add="+")
         self.grid_host = grid
         shortcuts = D.card(grid, "Accès rapide", "Les espaces de travail, au même endroit.", pack=False)
         shortcuts.grid(row=0, column=0, sticky="nsew", padx=(0, D.px(self, 12)))
@@ -198,6 +203,16 @@ class Dashboard(ttk.Frame):
                  "chaque fichier concerné est signalé dans le rapport.", "warn")
         app.theme_scope(self)
         app.scale_trees(self) if hasattr(app, "scale_trees") else None
+        # Wrapped labels start narrow: with the fixed column split, a label that has not been sized
+        # yet would otherwise request its whole text width and keep its column wider than its share.
+        # Their first <Configure> sets the real wrap width, which never exceeds the column.
+        def narrow(widget):
+            for child in widget.winfo_children():
+                if (child.winfo_class() == "TLabel" and child.bind("<Configure>")
+                        and not str(child.cget("wraplength")).strip("0 ")):
+                    child.configure(wraplength=D.px(self, 120))
+                narrow(child)
+        narrow(grid)
         if self._data is not None:
             self._apply(self._data, rebuild=True)
         self.queue_draw()
@@ -220,24 +235,41 @@ class Dashboard(ttk.Frame):
         tile._icon = (icon, info)
         return tile
 
+    def _split_columns(self, event):
+        left = event.width * 3 // 5
+        if getattr(self, "_split", None) == (left, event.width):
+            return
+        self._split = (left, event.width)
+        self.grid_host.columnconfigure(0, minsize=left)
+        self.grid_host.columnconfigure(1, minsize=event.width - left)
+
+    @staticmethod
+    def _equal_columns(host, count, cols, width):
+        """Equal columns computed from the available width only (no "uniform": see _split_columns)."""
+        share = width // cols
+        sizes = [share] * (cols - 1) + [width - share * (cols - 1)] + [0] * (count - cols)
+        if getattr(host, "_lbr_columns", None) == sizes:
+            return
+        host._lbr_columns = sizes
+        for i, size in enumerate(sizes):
+            host.columnconfigure(i, weight=0, uniform="", minsize=size)
+
     def _layout_kpis(self, event):
         cols = 6 if event.width >= D.px(self, 1150) else 3 if event.width >= D.px(self, 560) else 2
+        self._equal_columns(self.kpi_host, 6, cols, event.width)
         if cols == self._kpi_cols:
             return
         self._kpi_cols = cols
-        for i in range(6):
-            self.kpi_host.columnconfigure(i, weight=1 if i < cols else 0, uniform="kpi" if i < cols else "")
         for n, tile in enumerate(self.kpis.values()):
             tile.grid(row=n // cols, column=n % cols, sticky="nsew",
                       padx=(0, D.px(self, 10) if n % cols < cols - 1 else 0), pady=(0, D.px(self, 10)))
 
     def _layout_tiles(self, event):
         cols = 3 if event.width >= D.px(self, 720) else 2 if event.width >= D.px(self, 420) else 1
+        self._equal_columns(self.tiles, 3, cols, event.width)
         if cols == self._tile_cols:
             return
         self._tile_cols = cols
-        for i in range(3):
-            self.tiles.columnconfigure(i, weight=1 if i < cols else 0, uniform="tile" if i < cols else "")
         for n, tile in enumerate(self.module_tiles.values()):
             tile.grid(row=n // cols, column=n % cols, sticky="nsew",
                       padx=(0, D.px(self, 10) if n % cols < cols - 1 else 0), pady=(0, D.px(self, 10)))

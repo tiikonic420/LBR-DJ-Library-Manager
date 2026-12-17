@@ -50,6 +50,8 @@ uniquement.
   annonçait « 4.0 RC2 », libellé conservé sous `application_historique`).
 - Une action n'est plus refusée (« Tâche en cours ») quand elle tombe pendant la courte
   vérification périodique du XML par le module Serato : elle attend jusqu'à 0,5 s.
+- Accueil : à certaines largeurs de fenêtre, la mise en page ne se stabilisait jamais
+  (boucle de 1 pixel, processeur occupé). Colonnes calculées à partir de la largeur disponible.
 - Imports inutilisés retirés de `dashboard.py` et `rekord_delete.py`.
 - Détails : AUDIT_FINAL_RC1.md.
 

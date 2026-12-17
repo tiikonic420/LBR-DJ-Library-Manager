@@ -58,7 +58,14 @@ Trois builds ont été nécessaires après le premier build réussi (corrections
    Serato occupait brièvement le coordinateur et l'action du test était refusée. Défaut
    réel de l'application, corrigé (AUDIT_FINAL_RC1.md, A8) et couvert par deux nouveaux
    contrôles ; 12 rejeux sur 12 réussis ensuite.
-3. Build final : voir le rapport de livraison (27 suites réussies, sinon pas de paquet).
+3. 4e build réussi localement (27/27), mais CI GitHub en échec : 4 suites graphiques bloquées
+   puis arrêtées à 240 s (`ui_integration_100`, `rekordsync_gui`, `page_focus`, `product_status`).
+   Le lanceur de tests écrit maintenant la pile de chaque thread d'une suite encore active à
+   225 s (la suite reste un échec). Les piles ont montré l'attente d'une fenêtre qui ne devient
+   jamais inactive : boucle de mise en page de l'accueil à la largeur d'ouverture de la machine
+   GitHub (écran de 1024 px). Défaut réel introduit en RC1, corrigé (AUDIT_FINAL_RC1.md, A9) et
+   couvert par un nouveau test qui échoue sur l'ancien code.
+4. Build final : voir le rapport de livraison (27 suites réussies, sinon pas de paquet), et CI GitHub.
 
 Aucun test n'a été supprimé ni affaibli pour obtenir ces résultats.
 
