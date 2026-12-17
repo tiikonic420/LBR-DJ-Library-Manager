@@ -23,11 +23,15 @@ def tag_number(value):
     return int(match.group()) if match else None
 
 
-def existing_or_add(getter, adder, name):
+def existing_or_add(getter, adder, name, created):
     if not name:
         return None
     existing = getter(Name=name).one_or_none()
-    return existing if existing is not None else adder(name)
+    if existing is not None:
+        return existing
+    value = adder(name)
+    created.add(str(value.ID))
+    return value
 
 
 def tags_for(path):
@@ -100,9 +104,9 @@ def request_imports(lib, items, destination):
     return {"tracks": list(missing.values()), "structure": list(structure.values())}
 
 
-def apply_imports(db, expected, factory, running):
+def apply_imports(db, expected, factory, running, before_write=lambda: None):
     if not expected["tracks"] and not expected["structure"]:
-        return
+        return {"tracks": [], "structure": []}
     if running():
         raise RuntimeError("Rekordbox ouvert")
     from rbsync.paths import path_key
@@ -110,6 +114,7 @@ def apply_imports(db, expected, factory, running):
 
     content_ids = {}
     playlist_ids = {}
+    catalog_ids = {"artist": set(), "album": set(), "genre": set()}
     with factory(str(db)) as lib:
         before = capture(lib)
         database = lib.db
@@ -141,17 +146,18 @@ def apply_imports(db, expected, factory, running):
                 raise RuntimeError("Import impossible pour " + str(source) + " : " + str(exc)) from exc
             for tag, field in (("artist", "ArtistID"), ("album", "AlbumID"), ("genre", "GenreID")):
                 value = existing_or_add(getattr(database, "get_" + tag),
-                                        getattr(database, "add_" + tag), tags[tag])
+                                        getattr(database, "add_" + tag), tags[tag], catalog_ids[tag])
                 if value is not None:
                     setattr(track, field, value.ID)
             content_ids[path_key(str(source), False)] = str(track.ID)
         if running():
             raise RuntimeError("Rekordbox ouvert avant l’import")
+        before_write()
         database.commit()
 
     with factory(str(db)) as lib:
         protected = capture(lib, added_content=content_ids.values(),
-                            added_playlists=playlist_ids.values())
+                            added_playlists=playlist_ids.values(), added_catalog=catalog_ids)
         if protected != before:
             raise RuntimeError("L’import a modifié des données Rekordbox existantes")
         collection, duplicates = index_collection(lib.collection())
@@ -164,3 +170,8 @@ def apply_imports(db, expected, factory, running):
             if (playlist is None or playlist.Attribute != int(entry["folder"])
                     or exact_name(lib._path_of(playlist)) != path):
                 raise RuntimeError("Structure Rekordbox créée non vérifiée : " + path)
+    return {
+        "tracks": [dict(entry, id=content_ids[path_key(entry["path"], False)])
+                   for entry in expected["tracks"]],
+        "structure": [dict(entry, id=playlist_ids[entry["path"]]) for entry in expected["structure"]],
+    }

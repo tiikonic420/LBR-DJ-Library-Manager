@@ -43,6 +43,14 @@ class LBRManager(core.LBRManager):
         from release_info import VERSION
         self.title('LBR DJ Library Manager — '+VERSION)
         self.theme_scope(self.side)
+        if os.environ.get('LBR_RECOVERY_ENGINE') == '1':
+            self.after_idle(self.check_rekord_recovery)
+
+    def check_rekord_recovery(self):
+        from rekord_recovery_ui import notify_startup
+        module = importlib.import_module(ENGINES['RekordSync'][0])
+        notify_startup(self, module)
+
     def build_shell(self):
         self.skin=Skin(self);self.metric_snapshot=None
         self.path_vars={k:tk.StringVar(self,value=self.settings.get(k,'')) for k in ['music','xml','serato']}
@@ -396,7 +404,11 @@ class LBRManager(core.LBRManager):
         managed(module.App,names,key,background)
         if hasattr(module,'threading'):module.threading=ThreadFacade(self.hub,key)
         for name in ('simpledialog','filedialog','messagebox'):
-            if hasattr(module,name):setattr(module,name,DialogFacade(self.hub,getattr(module,name)))
+            if name == 'messagebox' and key == 'RekordSync' and os.environ.get('LBR_RECOVERY_ENGINE') == '1':
+                from studio_dialogs import StudioDialogs
+                module.messagebox = StudioDialogs(self)
+            elif hasattr(module,name):
+                setattr(module,name,DialogFacade(self.hub,getattr(module,name)))
         module._coordinated=True
     def task_changed(self,busy,owner,title):
         if busy:
@@ -412,7 +424,11 @@ class LBRManager(core.LBRManager):
         log=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/(('LBR-PERFORMANCE-3-Alpha'+os.environ.get('LBR_ALPHA_VERSION','1')) if ALPHA_PILOT else 'LBR-DJ-Library-Manager')/'logs'/'tasks.log';log.parent.mkdir(parents=True,exist_ok=True)
         if log.exists() and log.stat().st_size>3*1024*1024:log.replace(log.with_suffix('.previous.log'))
         with log.open('a',encoding='utf-8') as f:f.write(f'\n{datetime.now().isoformat()} {owner} / {title}\n{details}\n')
-        messagebox.showerror('Traitement interrompu','Une erreur est survenue. Consulte le journal :\n'+str(log),parent=self)
+        if owner == 'RekordSync' and os.environ.get('LBR_RECOVERY_ENGINE') == '1':
+            from studio_dialogs import StudioDialogs
+            StudioDialogs(self).showerror('Traitement interrompu','Consulte le journal :\n'+str(log))
+        else:
+            messagebox.showerror('Traitement interrompu','Une erreur est survenue. Consulte le journal :\n'+str(log),parent=self)
     def close(self):
         if self.hub.busy or self.hub.deferred:
             messagebox.showinfo('Traitement en cours','Attends la fin du traitement avant de fermer. Les écritures en cours doivent se terminer.',parent=self);return

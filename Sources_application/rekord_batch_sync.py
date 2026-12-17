@@ -10,6 +10,8 @@ import time
 
 from rekord_compatibility import fingerprint
 from rekord_copy_checks import capture
+from rekord_recovery import (assert_external_snapshot, backup_root, inventory,
+                             operation_lock, record_snapshot, unresolved)
 from rekord_local_sync import (assert_source, check_m3u, exact_name, plan_for,
     private_copy, qualify_runtime, require_qualification, runtime_identity, sha)
 
@@ -68,7 +70,8 @@ def inspect(db, items, removals, factory, running, *, import_preview=False):
     return {"baseline": baseline, "playlists": previews}
 
 
-def execute(db, items, removals, expected, factory, running, progress=lambda *_: None):
+def execute(db, items, removals, expected, factory, running, progress=lambda *_: None,
+            before_write=lambda: None):
     # Every step verifies all other playlists, collection and protected cue rows.
     for index, (item, entry) in enumerate(zip(items, expected["playlists"])):
         inputs_unchanged(items)
@@ -84,6 +87,7 @@ def execute(db, items, removals, expected, factory, running, progress=lambda *_:
             if running():
                 raise RuntimeError("Rekordbox ouvert")
             if plan.changed or plan.reorder_needed:
+                before_write()
                 written, _ = lib.apply(plan, reorder=True)
                 if written != pid:
                     raise RuntimeError("Identifiant modifié")
@@ -111,43 +115,21 @@ def execute(db, items, removals, expected, factory, running, progress=lambda *_:
         raise RuntimeError("Rekordbox ouvert avant fin du lot")
 
 
-def journals():
-    from rbsync import config
-    root = Path(config.backups_dir())
-    if not root.is_dir():
-        return []
-    entries = []
-    for path in sorted(root.glob("*/lbr-batch-journal.json"), reverse=True):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("state") not in ("pending", "interrupted", "verified"):
-                raise ValueError("invalid journal")
-        except (OSError, ValueError):
-            data = {"state": "unreadable"}
-        entries.append((path, data))
-    return entries
-
-
 def require_no_interruption():
-    for path, data in journals():
-        if data.get("state") != "verified":
-            raise RuntimeError("Lot précédent non résolu. Ne pas écrire avant contrôle de la bibliothèque : " + str(path))
+    blocked = unresolved(backup_root())
+    if blocked:
+        identifier, _, _ = blocked[0]
+        raise RuntimeError("Lot précédent non résolu ou restauration interrompue : " + identifier
+                           + ". Ouvre « Sauvegardes adaptatives ».")
 
 
 def recovery_history():
-    """Read-only backup inventory. No restoration of a live database is offered."""
-    result = []
-    for path, data in journals()[:20]:
-        expected = data.get("backup_sha256")
-        try:
-            verified = bool(expected) and fingerprint(path.parent) == expected
-        except (OSError, RuntimeError):
-            verified = False
-        result.append({"state": data.get("state"), "backup": str(path.parent),
-                       "journal": str(path), "backup_verified": verified,
-                       "completed": data.get("completed", []),
-                       "targets": data.get("targets", [])})
-    return {"backups": result, "restore_available": False}
+    rows = inventory(backup_root())
+    for row in rows:
+        path = backup_root() / row["id"]
+        row.update(backup=str(path), journal=str(path / "lbr-batch-journal.json"),
+                   backup_verified=row["integrity"] == "verified")
+    return {"backups": rows, "restore_available": True}
 
 
 def import_intent(expected):
@@ -212,7 +194,6 @@ def save_journal(path, data):
 def commit_batch(db, items, removals, receipt, *, identity, factory, running,
                  qualifier=qualify_runtime, destination=None):
     from rbsync import backup
-    from rbsync.lock import Lock
     db = Path(db).resolve(strict=True)
     items = requests(items)
     now = time.time()
@@ -225,7 +206,7 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
         raise RuntimeError("Aperçu expiré ou contexte différent : relancer le test")
     before = receipt["source_files"]
     assert_source(db, before, running)
-    with Lock():
+    with operation_lock():
         require_no_interruption()
         extended = require_qualification(db, identity, qualifier)
         with private_copy(db, before, running) as copy:
@@ -238,14 +219,23 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
             execute(copy, items, removals, expected, factory, running)
         inputs_unchanged(items)
         assert_source(db, before, running)
-        saved = Path(backup.create(str(db.parent), "LBR Alpha 2 batch", identity["version"]))
+        saved = Path(backup.create(str(db.parent), "LBR Alpha 3 — lot adaptatif", identity["version"]))
         if fingerprint(saved) != before:
             raise RuntimeError("Sauvegarde non vérifiée : " + str(saved))
+        assert_source(db, before, running)
+        snapshot = record_snapshot(saved, db, before, identity, factory, running)
+        def verify_external():
+            assert_external_snapshot(db.parent, snapshot)
+            if running():
+                raise RuntimeError("Rekordbox ouvert pendant le contrôle ANLZ")
+
+        verify_external()
         assert_source(db, before, running)
         journal_path = saved / "lbr-batch-journal.json"
         journal = {"state": "pending", "source": str(db), "backup": str(saved),
                    "backup_sha256": before, "identity": identity,
                    "targets": [x["target"] for x in items], "completed": [],
+                   "phase": "before_changes", "imported": None, "pending_imports": imports,
                    "usb_validated": False}
         save_journal(journal_path, journal)
         def progress(index, name):
@@ -264,11 +254,21 @@ def commit_batch(db, items, removals, receipt, *, identity, factory, running,
                     raise RuntimeError("Les imports ont changé depuis l’aperçu")
                 inputs_unchanged(items)
                 assert_source(db, before, running)
-                apply_imports(db, live_imports, factory, running)
+                journal["phase"] = "import_started"
+                save_journal(journal_path, journal)
+                journal["imported"] = apply_imports(db, live_imports, factory, running,
+                                                    verify_external)
+                verify_external()
+                journal["phase"] = "import_verified"
+                save_journal(journal_path, journal)
                 live = inspect(db, items, removals, factory, running, import_preview=True)
                 if import_intent(live) != import_intent(expected):
                     raise RuntimeError("La liste des changements ne correspond plus à l’aperçu")
-            execute(db, items, removals, live, factory, running, progress)
+            journal["phase"] = "playlists"
+            save_journal(journal_path, journal)
+            execute(db, items, removals, live, factory, running, progress, verify_external)
+            verify_external()
+            journal["phase"] = "verified"
             journal["state"] = "verified"
             journal["after_sha256"] = fingerprint(db.parent)
             save_journal(journal_path, journal)

@@ -18,25 +18,13 @@ import time
 import unicodedata
 
 from rekord_compatibility import (FILES, PINNED_COMPONENTS, fingerprint,
-                                  installed_version_evidence, normalized_version, probe)
+                                  installed_version_evidence, probe, qualified_version_pair)
 from rekord_copy_checks import capture, qualify_copy
 
 
 def sha(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def qualified_version_pair(library, evidence):
-    """Alpha pilot: only the observed divergent pair is eligible for copy qualification."""
-    actual = evidence.get("version")
-    if not library or normalized_version(library) != library or not actual:
-        return False
-    return actual == library or (
-        library == "7.2.19" and actual == "7.3.0"
-        and evidence.get("product_version") == "7.3.0.0379"
-        and evidence.get("file_version") == "7.3.0.0"
-    )
 
 
 def runtime_identity(db):
@@ -76,7 +64,8 @@ def runtime_identity(db):
             digest.update(json.dumps([name, str(file), sha(path)], ensure_ascii=True).encode("ascii"))
     for name in ("rekord_local_sync.py", "rekord_copy_checks.py",
                  "rekord_compatibility.py", "rbsync_entry.py", "rekord_batch_sync.py",
-                 "rekord_batch_import.py"):
+                 "rekord_batch_import.py", "rekord_recovery.py", "rekord_qualification_seed.py",
+                 "rekord_diagnostic.py"):
         digest.update((name + sha(Path(__file__).with_name(name))).encode("ascii"))
     return {"version": version, "components": components, "engine_sha256": digest.hexdigest(),
             "installed_version": evidence["version"],
@@ -169,17 +158,24 @@ def check_m3u(m3u, expected):
 def qualify_runtime(db):
     from rbsync import config, rekordbox
     return probe(db, Path(__file__).with_name("rbsync_entry.py"),
-                 rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
+                 rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy,
+                 factory=rekordbox.Library)
 
 
 def require_qualification(db, identity, qualifier):
     report = qualifier(db)
     extended = report.get("extended_playlist_checks") or {}
     checks = ("creation_verified", "update_verified", "reorder_verified", "integrity_verified")
-    if (report.get("playlist_selftest_passed") is not True
-            or report.get("rekordbox_library_version") != identity["version"]
-            or not all(extended.get(k) is True for k in checks)):
-        raise RuntimeError("Qualification générale non réussie")
+    if report.get("playlist_selftest_passed") is not True:
+        count = report.get("local_track_count_capped_at_8")
+        if report.get("qualification_mode") == "cold_start" and type(count) is int:
+            raise RuntimeError(f"Qualification à froid ({count} piste(s) locale(s) distincte(s)) : "
+                               "les dix contrôles du moteur n’ont pas tous réussi")
+        raise RuntimeError("Qualification générale non réussie : autotest du moteur incomplet ou en échec")
+    if report.get("rekordbox_library_version") != identity["version"]:
+        raise RuntimeError("Qualification : la version de la bibliothèque a changé")
+    if not all(extended.get(k) is True for k in checks):
+        raise RuntimeError("Qualification : contrôles étendus de playlist incomplets")
     return extended
 
 

@@ -61,7 +61,7 @@ class CompatibilityTests(unittest.TestCase):
 
     def test_timeout_not_success(self):
         with patch.object(compat.subprocess, "run", side_effect=compat.subprocess.TimeoutExpired("test", 1)):
-            with self.assertRaises(compat.subprocess.TimeoutExpired):
+            with self.assertRaisesRegex(RuntimeError, "délai dépassé"):
                 self.probe()
 
 

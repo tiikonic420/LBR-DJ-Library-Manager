@@ -155,6 +155,18 @@ def installed_version():
     return installed_version_evidence()["version"]
 
 
+def qualified_version_pair(library, evidence):
+    """Alpha pilot: only the observed divergent pair is eligible for copy qualification."""
+    actual = evidence.get("version")
+    if not library or normalized_version(library) != library or not actual:
+        return False
+    return actual == library or (
+        library == "7.2.19" and actual == "7.3.0"
+        and evidence.get("product_version") == "7.3.0.0379"
+        and evidence.get("file_version") == "7.3.0.0"
+    )
+
+
 def runtime_policy(db, running, version, tested, default_path, installed=None):
     """Conservative gate for normal writes; local probe reports grant no access."""
     db = Path(db).resolve(strict=True)
@@ -173,7 +185,8 @@ def runtime_policy(db, running, version, tested, default_path, installed=None):
     return detected
 
 
-def probe(db, entry, running, version, timeout=600, qualification=None):
+def probe(db, entry, running, version, timeout=600, qualification=None, *,
+          factory=None, seed_entry=None):
     """Use a private source copy, then let upstream selftest copy it again."""
     db = Path(db).resolve(strict=True)
     if db.name != "master.db" or running():
@@ -185,30 +198,93 @@ def probe(db, entry, running, version, timeout=600, qualification=None):
     before = fingerprint(directory)
     if "masterPlaylists6.xml" not in before:
         raise RuntimeError("Métadonnées de version absentes")
+
+    def verify_source():
+        if running() or fingerprint(directory) != before or version(directory) != detected:
+            raise RuntimeError("Bibliothèque modifiée ou Rekordbox ouvert pendant la qualification")
+
     with tempfile.TemporaryDirectory(prefix="lbr-compat-") as tmp:
-        target = Path(tmp)
+        target = Path(tmp).resolve()
+        target_db = target / db.name
         for name in before:
             shutil.copy2(directory / name, target / name)
-        if (running() or fingerprint(directory) != before or fingerprint(target) != before
-                or version(target) != detected):
+        verify_source()
+        if fingerprint(target) != before or version(target) != detected:
             raise RuntimeError("Bibliothèque modifiée pendant la copie")
-        result = subprocess.run(
-            [sys.executable, str(entry), "selftest", "--db", str(target / "master.db")],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8",
-                                  "RBSYNC_HOME": str(target / "rbsync-home")})
-        success = passed(result)
-        extended = None
-        if success and qualification is not None:
-            if running() or fingerprint(directory) != before or fingerprint(target) != before:
-                raise RuntimeError("Bibliothèque ou copie modifiée avant qualification")
-            extended = qualification(target / "master.db", live_source=db)
-        if running() or fingerprint(directory) != before or version(directory) != detected:
-            raise RuntimeError("Bibliothèque modifiée pendant le test")
-        return {"rekordbox_library_version": detected, "playlist_selftest_passed": success,
-                "extended_playlist_checks": extended,
-                "live_write_authorized": False, "usb_validated": False,
-                "returncode": result.returncode, "output": result.stdout + result.stderr}
+
+        mode = "existing_library"
+        local_count = None
+        options = {}
+        command = [str(entry), "selftest", "--db", str(target_db)]
+        try:
+            if factory is not None:
+                from rekord_copy_checks import capture
+                from rekord_qualification_seed import (
+                    TRACK_COUNT, available_track_count, seed_copy, seed_selector,
+                )
+
+                try:
+                    with factory(str(target_db)) as lib:
+                        capture(lib)
+                        local_count = available_track_count(lib)
+                except Exception as exc:
+                    raise RuntimeError("Qualification : lecture, intégrité ou schéma de la copie non vérifié") from exc
+                if fingerprint(target) != before:
+                    raise RuntimeError("Qualification : état initial de la copie modifié")
+                if local_count < TRACK_COUNT:
+                    from rekord_recovery import require_clean
+
+                    mode = "cold_start"
+                    verify_source()
+                    prefix = f"Qualification à froid ({local_count} piste(s) locale(s) distincte(s))"
+                    try:
+                        if require_clean(directory) != before:
+                            raise RuntimeError("Empreintes de la bibliothèque modifiées")
+                    except Exception as exc:
+                        raise RuntimeError(f"{prefix} : paire de sauvegarde SQLite/XML non vérifiée") from exc
+                    try:
+                        manifest = seed_copy(target_db, factory, running)
+                        options["select_tracks"] = seed_selector(manifest)
+                    except RuntimeError as exc:
+                        raise RuntimeError(f"{prefix} : {exc}") from exc
+                    except Exception as exc:
+                        raise RuntimeError(f"{prefix} : accès aux fichiers temporaires impossible") from exc
+                    cold_entry = seed_entry or Path(__file__).with_name("rekord_qualification_seed.py")
+                    command = [str(cold_entry), "qualification-selftest", str(target_db), str(manifest)]
+
+            tested_copy = fingerprint(target)
+            verify_source()
+            try:
+                result = subprocess.run(
+                    [sys.executable, *command],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8",
+                                          "RBSYNC_HOME": str(target / "rbsync-home")})
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError("Qualification : autotest du moteur inaccessible ou délai dépassé") from exc
+            success = passed(result)
+            extended = None
+            if success and qualification is not None:
+                verify_source()
+                if fingerprint(target) != tested_copy or version(target) != detected:
+                    raise RuntimeError("Copie modifiée pendant l’autotest")
+                try:
+                    extended = qualification(target_db, live_source=db, **options)
+                except Exception as exc:
+                    raise RuntimeError("Qualification : contrôles étendus de playlist non vérifiés") from exc
+            output = result.stdout + result.stderr
+            if mode == "cold_start":
+                # Keep the gate names in diagnostics and omit paths and engine exceptions.
+                known_checks = {f"[{state}] {check}" for state in ("PASS", "FAIL") for check in CHECKS}
+                output = "\n".join(line.strip() for line in result.stdout.splitlines()
+                                   if line.strip() in known_checks or line.strip() == PASS)
+            return {"rekordbox_library_version": detected, "playlist_selftest_passed": success,
+                    "extended_playlist_checks": extended, "qualification_mode": mode,
+                    "local_track_count_capped_at_8": local_count,
+                    "live_write_authorized": False, "usb_validated": False,
+                    "returncode": result.returncode, "output": output}
+        finally:
+            verify_source()
 
 
 def main():
@@ -241,7 +317,8 @@ def main():
         from rekord_copy_checks import qualify_copy
         install_windows_close_fix()
         report = probe(args.db, Path(__file__).with_name("rbsync_entry.py"),
-                       rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy)
+                       rekordbox.is_running, config.rekordbox_version, qualification=qualify_copy,
+                       factory=rekordbox.Library)
         report["components"] = components
         report["rekordbox_installed_version"] = actual
         report["rekordbox_executable_evidence"] = evidence

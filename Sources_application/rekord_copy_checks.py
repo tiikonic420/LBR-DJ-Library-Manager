@@ -7,6 +7,16 @@ import uuid
 # These are database records only; external ANLZ files are not validated here.
 PROTECTED = ("djmdContent", "djmdCue", "contentCue", "contentFile",
              "djmdHotCueBanklist", "djmdSongHotCueBanklist", "hotCueBanklistCue")
+CATALOG = {"artist": "djmdArtist", "album": "djmdAlbum", "genre": "djmdGenre"}
+HISTORY = ("djmdHistory", "djmdSongHistory")
+
+
+class LibraryIntegrityError(RuntimeError):
+    pass
+
+
+class LibrarySchemaError(RuntimeError):
+    pass
 
 
 def _encode(value):
@@ -25,12 +35,13 @@ def digest_rows(rows):
     return {"rows": count, "sha256": digest.hexdigest()}
 
 
-def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=()):
+def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=(),
+            added_catalog=None):
     """Fingerprint every column of protected DB tables and unrelated playlists."""
     with lib.db.engine.connect() as conn:
         result = conn.exec_driver_sql("PRAGMA integrity_check").fetchall()
         if [tuple(row) for row in result] != [("ok",)]:
-            raise RuntimeError("Échec du contrôle d’intégrité SQLite/SQLCipher")
+            raise LibraryIntegrityError("Échec du contrôle d’intégrité SQLite/SQLCipher")
         schema = digest_rows(conn.exec_driver_sql(
             "SELECT type,name,tbl_name,sql FROM sqlite_master "
             "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"))
@@ -38,8 +49,10 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=())
             "SELECT name FROM sqlite_master WHERE type='table'")}
         required = (*PROTECTED, "djmdPlaylist", "djmdSongPlaylist")
         if not all(name.casefold() in available for name in required):
-            raise RuntimeError("Schéma incomplet : tables de protection introuvables")
+            raise LibrarySchemaError("Schéma incomplet : tables de protection introuvables")
         exclusions = {"djmdContent": set(added_content), "djmdPlaylist": set(added_playlists)}
+        for name, ids in (added_catalog or {}).items():
+            exclusions[CATALOG[name]] = set(ids)
         def rows_for(name):
             rows = conn.exec_driver_sql(f'SELECT * FROM "{name}" ORDER BY ID')
             excluded = exclusions.get(name)
@@ -47,7 +60,11 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=())
                 return (row for row in rows if str(row._mapping["ID"]) not in excluded)
             return rows
 
-        tables = {name: digest_rows(rows_for(name)) for name in PROTECTED}
+        # History and artist/album/genre coverage is explicit and applies where these
+        # tables exist. The original safety checks and their required tables remain.
+        additional = [name for name in (*CATALOG.values(), *HISTORY)
+                      if name.casefold() in available]
+        tables = {name: digest_rows(rows_for(name)) for name in (*PROTECTED, *additional)}
         for name, column in (("djmdPlaylist", "ID"), ("djmdSongPlaylist", "PlaylistID")):
             # Exclude only the newly created test playlist, not existing rows.
             sql = f'SELECT * FROM "{name}"'
@@ -60,7 +77,7 @@ def capture(lib, exclude_playlist=None, *, added_content=(), added_playlists=())
     return {"schema": schema, "protected": tables}
 
 
-def qualify_copy(db, *, live_source, library_factory=None, running=None):
+def qualify_copy(db, *, live_source, library_factory=None, running=None, select_tracks=None):
     """Create/update/reorder a new unique playlist on an explicitly separate copy.
 
     All existing tracks, cue records, associated file records and unrelated playlists
@@ -85,7 +102,7 @@ def qualify_copy(db, *, live_source, library_factory=None, running=None):
 
     with library_factory(str(db)) as lib:
         before = capture(lib)
-        tracks = _pick_tracks(lib, 8)
+        tracks = (select_tracks or _pick_tracks)(lib, 8)
         if len(tracks) != 8 or len({t.id for t in tracks}) != 8:
             raise RuntimeError("Huit morceaux locaux distincts sont nécessaires")
         if lib.resolve(name).matches:
