@@ -105,14 +105,19 @@ class LibraryPage(SpacePage):
             self.segment.select(key, notify=False)
         for frame in self.sections.values():
             frame.pack_forget()
+        self.ensure_section(key).pack(fill="both", expand=True)
+        if key == "overview":
+            self.refresh_overview()
+
+    def ensure_section(self, key):
+        """Build a section without showing it, so a task started elsewhere (home page,
+        another section) always finds its result table."""
         if key not in self.sections:
             frame = ttk.Frame(self.host, style="App.TFrame")
             self.sections[key] = frame
             getattr(self, "build_" + key)(frame)
             self.app.theme_scope(frame)
-        self.sections[key].pack(fill="both", expand=True)
-        if key == "overview":
-            self.refresh_overview()
+        return self.sections[key]
 
     def need_roots(self):
         if self.workspace.roots:
@@ -301,6 +306,7 @@ class LibraryPage(SpacePage):
         self.search_table.clear()
 
     def search(self, page):
+        self.ensure_section("search")
         query = self.query.get().strip()
         try:
             filters = {}
@@ -335,6 +341,7 @@ class LibraryPage(SpacePage):
         self.dup_table.pack(fill="both", expand=True)
 
     def run_duplicates(self):
+        self.ensure_section("duplicates")
         if self.need_roots():
             return
         ws = self.workspace
@@ -373,6 +380,7 @@ class LibraryPage(SpacePage):
         self.missing_table.pack(fill="both", expand=True)
 
     def run_missing(self):
+        self.ensure_section("missing")
         if self.need_roots():
             return
         ws = self.workspace
@@ -440,6 +448,8 @@ class LibraryPage(SpacePage):
         self.quality_table.pack(fill="both", expand=True)
 
     def quality_selected(self):
+        self.ensure_section("search")
+        self.ensure_section("quality")
         from library_services import audio_info, authorized
         paths = self.selected_paths()
         if not paths:
@@ -545,6 +555,7 @@ class LibraryPage(SpacePage):
             return None
 
     def preview_playlist(self):
+        self.ensure_section("playlists")
         rules = self._rules_or_warn()
         if rules is None:
             return
@@ -640,6 +651,8 @@ class LibraryPage(SpacePage):
         return data
 
     def prepare_batch(self):
+        self.ensure_section("search")
+        self.ensure_section("batch")
         from library_services import batch_plan
         paths = self.selected_paths()
         self.batch_count.set(f"{len(paths)} morceau(x) sélectionné(s) dans Recherche")
@@ -915,7 +928,10 @@ class BackupsPage(SpacePage):
         self.kpi["unverified"].set(unverified, "contrôle rapide uniquement")
         self.kpi["problems"].set(problems, "corrompues, interrompues ou divergentes")
         last = next((r for r in self.rows if r.get("created")), None)
-        self.kpi["last"].set(D.human_date(last["created"]) if last else "Aucune", last["module"] if last else "")
+        # Date on the value line, time and module on the hint line: fits five narrow tiles.
+        stamp = D.human_date(last["created"]) if last else ""
+        day, _, hour = stamp.partition(" ")
+        self.kpi["last"].set(day or "Aucune", f"à {hour} · {last['module']}" if last and hour else (last["module"] if last else ""))
 
     def selected(self):
         rows = self.table.selected()

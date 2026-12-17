@@ -117,13 +117,18 @@ try:
     settle()
     import tag_engine
     check('confirmed_batch_reaches_tag_engine', tag_engine.read_tags(str(wav))['title'] == 'ÉTÉ')
-    for section in ('duplicates', 'missing', 'playlists'):
-        lib.show_section(section)
-        app.update()
+    # Analyses started before their section was ever opened (e.g. from the home page)
+    # must still complete and fill their tables (Beta 2 regression found on captures).
+    check('duplicates_section_not_built_yet', 'duplicates' not in lib.sections and 'missing' not in lib.sections)
     lib.run_duplicates()
     settle()
     lib.run_missing()
     settle()
+    states = {t['title']: t['state'] for t in w.journal.list()}
+    check('analyses_complete_without_opened_section', states.get('Doublons') == 'completed' and states.get('Chemins manquants') == 'completed')
+    for section in ('duplicates', 'missing', 'playlists'):
+        lib.show_section(section)
+        app.update()
     check('analyses_persisted_for_dashboard', set(w.config['analyses']['counts']) == {'duplicates', 'missing'})
     app.show_page('Sauvegardes')
     backups.refresh(False)
