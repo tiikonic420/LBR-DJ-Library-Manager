@@ -1,4 +1,4 @@
-name: Alpha 3.3 r3 read-only repair preview security qualification
+name: Alpha 3.3 Functional security qualification
 on:
   push:
     branches:
@@ -32,7 +32,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
       LBR_TEST_MODE: '1'
-      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.3 r3 read-only repair preview' }}
+      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.3 Functional' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -104,28 +104,32 @@ jobs:
           python -m venv .build-windows/venv313
           if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
           ./Build/build_windows.ps1 -AllowDownloads
-      - name: Prepare the portable read-only diagnostic (no installer)
+      - name: Prepare and start Alpha 3.3 Functional (no installer)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $payload=Join-Path $PWD '.build-windows/payload'
           $app=Join-Path $payload '_internal/app'
-          Remove-Item -Recurse -Force -LiteralPath $app
-          New-Item -ItemType Directory -Path $app | Out-Null
-          Copy-Item Sources_application/rekord_diagnostic.py,Sources_application/rekord_copy_checks.py,Sources_application/rekord_repair_preview.py,Sources_application/rekord_compatibility.py $app
-          Copy-Item Sources_application/rekord_diagnostic_ui.pyw "$app/start.pyw"
+          Set-Content -Encoding ascii "$app/ALPHA2.marker" 'REKORDSYNC PILOT ONLY'
+          Set-Content -Encoding ascii "$app/ALPHA3.marker" 'RECOVERY PILOT'
+          Set-Content -Encoding ascii "$app/FUNCTIONAL.marker" 'REPAIR ENGINE'
+          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 3.3 Functional'","STAGE = 50")
           @'
-          PERFORMANCE 3.0 ALPHA 3.3 - APERCU DE RECONCILIATION
+          PERFORMANCE 3.0 ALPHA 3.3 FUNCTIONAL - TEST SUR PC SECONDAIRE UNIQUEMENT
           Non signe, sans installation. Fermer LBR habituel et Rekordbox.
-          Extraire tout le ZIP dans un nouveau dossier et lancer LBR_DJ_Library_Manager.exe.
-          Cliquer sur Verifier la bibliotheque pour le diagnostic ou Simuler l’alignement pour l’apercu local.
-          Le rapport contient des codes de diagnostic et des compteurs.
-          Apres la simulation, meme refusee, cliquer sur Exporter le JSON.
-          Ce pilote effectue le diagnostic sur copie temporaire et ne lance aucun import ni restauration.
+          Faire une sauvegarde native Rekordbox avant tout essai.
+          Extraire tout le ZIP et lancer LBR_DJ_Library_Manager.exe.
+          Dans RekordSync, Synchroniser verifie la bibliotheque et propose une reparation seulement si admissible.
+          L'import possede son propre apercu et sa confirmation.
+          Sauvegardes adaptatives propose les actions de recuperation du XML.
+          Tester le retour arriere avant de faire un import ou de modifier la bibliotheque.
           '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
-          @{version='PERFORMANCE 3.0 Alpha 3.3 repair preview r3';scope='read-only Smart Library Repair preview';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          @{version='PERFORMANCE 3.0 Alpha 3.3 Functional';scope='transactional RekordSync pilot';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP 'lbr-functional-ui-local'
+          $env:APPDATA=Join-Path $env:RUNNER_TEMP 'lbr-functional-ui-roaming'
           & "$payload/_internal/python/python.exe" -I -B "$app/start.pyw" --self-check
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged diagnostic UI failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged functional UI failed' }
+          Write-Host 'FUNCTIONAL_UI_SELF_CHECK_OK'
           Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
             $h=Get-FileHash $_.FullName -Algorithm SHA256
             "$($h.Hash)  $($_.FullName.Substring($payload.Length+1))"
@@ -181,7 +185,7 @@ jobs:
           if ($env:LBR_UPLOAD_ALPHA3_PILOT -eq 'true') {
             $pilot=Join-Path $PWD '.alpha3-pilot'
             New-Item -ItemType Directory -Path $pilot | Out-Null
-            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.3-Repair-Preview-r3-Windows-x64.zip'
+            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.3-Functional-Windows-x64.zip'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
             $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha3-zip-verification'
@@ -221,7 +225,7 @@ jobs:
         if: success() && env.LBR_UPLOAD_ALPHA3_PILOT == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.0-Alpha-3.3-Repair-Preview-r3-Windows-x64
+          name: LBR-PERFORMANCE-3.0-Alpha-3.3-Functional-Windows-x64
           path: .alpha3-pilot/
           include-hidden-files: true
           if-no-files-found: error

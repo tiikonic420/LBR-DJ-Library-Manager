@@ -30,6 +30,55 @@ def run_batch(module, operation, items, removals, receipt=None, *, destination=N
     return report
 
 
+def run_repair(module, operation, payload=None):
+    python = module.bundled_python()
+    if not python:
+        raise RuntimeError("Le moteur Python privé de LBR est requis pour la réparation.")
+    script = Path(__file__).with_name("rekord_repair_transaction.py")
+    options = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   input=json.dumps(payload or {}, ensure_ascii=True))
+    if operation == "prepare":
+        options["timeout"] = 1800
+    result = module.run_process(
+        [str(python), "-E", "-s", "-B", str(script), operation, "--db", str(module.master_db_path())],
+        **options,
+    )
+    try:
+        report = json.loads(result.stdout)
+    except ValueError as exc:
+        raise RuntimeError("Rapport de réparation indisponible. Vérifie le gestionnaire de récupération.") from exc
+    if result.returncode or "error" in report:
+        raise RuntimeError(report.get("error", "Opération de réparation non vérifiée."))
+    return report
+
+
+def prepare_with_repair(prepare, repair, confirm, validate_selection):
+    """Retry qualification only after a separately confirmed, verified repair."""
+    if os.environ.get("LBR_REPAIR_ENGINE") != "1":
+        return prepare()
+    plan = repair("prepare")["plan"]
+    if plan is None:
+        return prepare()
+    if not confirm(plan):
+        return None
+    validate_selection()
+    if repair("apply", {"plan": plan, "confirmed": True}).get("state") != "repaired":
+        raise RuntimeError("Réparation non vérifiée. Ouvre « Sauvegardes adaptatives ».")
+    validate_selection()
+    return prepare()
+
+
+def repair_text(plan):
+    return "\n".join([
+        f'{len(plan["nodes"])} nœud(s) XML orphelin(s) admissible(s).', "",
+        "L’alignement retire ces entrées du XML. Il ne récupère pas de playlists disparues.",
+        "Une copie exacte de l’état divergent sera conservée pour un retour arrière dédié.",
+        "Rekordbox doit rester fermé. Fais une sauvegarde native avant de confirmer.",
+        "L’import aura un nouvel aperçu et sa propre confirmation.", "",
+        "Nœud → parent", *(f"{node} → {parent}" for node, parent in plan["nodes"]),
+    ])
+
+
 def run_probe(module, *, write=False, history=None):
     python = module.bundled_python()
     if not python:
@@ -230,7 +279,29 @@ def install(module, workspace):
                 items = [{"target": controller.playlist_arg(d.name), "m3u": str(m)}
                          for d, m, _ in made]
                 controller.status.set("Qualification et simulation du lot sur copie…")
-                receipt = run_batch(module, "prepare", items, removals, destination=kind)
+                from rekord_local_sync import sha
+                from studio_dialogs import StudioDialogs
+                inputs = {item["m3u"]: sha(item["m3u"]) for item in items}
+
+                def validate_selection():
+                    if (controller.selected_rb_target() != (kind, target)
+                            or controller.remove_from_collection.get()
+                            or bool(controller.remove_from_playlists.get()) != removals
+                            or any(sha(path) != digest for path, digest in inputs.items())):
+                        raise RuntimeError("Sélection ou fichiers modifiés. Relance le test.")
+
+                def confirm_repair(plan):
+                    return StudioDialogs(workspace.app).confirm(
+                        "Réparer le XML Rekordbox", repair_text(plan), "Appliquer la réparation")
+
+                receipt = prepare_with_repair(
+                    lambda: run_batch(module, "prepare", items, removals, destination=kind),
+                    lambda operation, payload=None: run_repair(module, operation, payload),
+                    confirm_repair, validate_selection,
+                )
+                if receipt is None:
+                    controller.status.set("Réparation annulée")
+                    return
                 imports = receipt["imports"]
                 lines = []
                 changes = bool(imports["tracks"] or imports["structure"])

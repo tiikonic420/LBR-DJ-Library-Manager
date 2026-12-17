@@ -11,6 +11,8 @@ if (ROOT / 'ALPHA2.marker').is_file() or (ROOT / 'ALPHA1.marker').is_file():
     os.environ['LBR_ALPHA_VERSION'] = '2' if (ROOT / 'ALPHA2.marker').is_file() else '1'
 if (ROOT / 'ALPHA3.marker').is_file():
     os.environ['LBR_RECOVERY_ENGINE'] = '1'
+if (ROOT / 'FUNCTIONAL.marker').is_file():
+    os.environ['LBR_REPAIR_ENGINE'] = '1'
 PROFILE = 'LBR-PERFORMANCE-3-Alpha' + os.environ.get('LBR_ALPHA_VERSION', '1') if os.environ.get('LBR_ALPHA_PILOT') == '1' else 'LBR-DJ-Library-Manager'
 if os.environ.get('LBR_ALPHA_PILOT') == '1':
     os.environ['RBSYNC_HOME'] = str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / PROFILE / 'rbsync')
@@ -28,7 +30,13 @@ try:
     from LBR_DJ_Library_Manager_FINAL import LBRManager
     app = LBRManager()
     app.iconbitmap(str(ROOT / 'assets' / 'lbr.ico'))
-    app.mainloop()
+    if sys.argv[1:] == ["--self-check"]:
+        app.update_idletasks()
+        if not app.winfo_exists() or not hasattr(app, "hub"):
+            raise RuntimeError("Interface principale non initialisée")
+        app.destroy()
+    else:
+        app.mainloop()
 except Exception:
     traceback.print_exc()
     import ctypes

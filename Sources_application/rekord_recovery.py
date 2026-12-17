@@ -93,6 +93,31 @@ def backup_path(root, identifier):
     return path
 
 
+def checked_repair(folder):
+    record = read_record(folder / DIVERGENT)
+    state = read_record(folder / REPAIR)
+    before, after = record.get("before"), record.get("after")
+    direction = state.get("direction")
+    if (record.get("format") != 1 or record.get("state") != "divergent"
+            or not isinstance(record.get("source"), str)
+            or any(not isinstance(value, dict) or set(value) != PAIR
+                   or any(not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                          for digest in value.values()) for value in (before, after))
+            or before["master.db"] != after["master.db"] or before == after
+            or not isinstance(record.get("identity"), list) or not record.get("devices")
+            or any(not isinstance(record.get(key), dict) for key in ("audio", "analysis", "nodes"))
+            or not isinstance(record.get("refs"), list)
+            or direction not in ("apply", "rollback")
+            or state.get("state") not in ("pending", "verified")
+            or state.get("manifest_sha256") != sha(folder / DIVERGENT)
+            or require_clean(folder) != before):
+        raise RuntimeError("Journal ou snapshot divergent non vérifié")
+    expected = after if direction == "apply" else before
+    if state.get("observed_sha256") != (expected if state["state"] == "verified" else None):
+        raise RuntimeError("État de réparation incompatible avec les empreintes")
+    return record, state
+
+
 def events(root):
     if not root.is_dir():
         return []
@@ -107,10 +132,12 @@ def events(root):
             try:
                 row = maybe_record(path)
                 if row is None:
-                    if kind == "repair" and (folder / DIVERGENT).exists():
+                    if kind == "repair" and ((folder / DIVERGENT).exists() or (folder / DIVERGENT).is_symlink()):
                         raise ValueError("Journal de réparation manquant")
                     continue
                 backup_path(root, folder.name)
+                if kind == "repair":
+                    _, row = checked_repair(folder)
                 if row.get("state") not in ("pending", "interrupted", "verified"):
                     raise ValueError("État invalide")
             except (OSError, RuntimeError, ValueError):
@@ -159,7 +186,7 @@ def inventory(root, verify=True):
                      if (path / name).exists()}
             status = "not_verified"
             if kind == "repair":
-                status = "divergent"
+                status = "divergent" if op.get("state") != "unreadable" else "corrupt"
             elif verify and expected:
                 status = "verified" if fingerprint(path) == expected else "corrupt"
         except (OSError, ValueError, RuntimeError):
@@ -172,7 +199,7 @@ def inventory(root, verify=True):
             "blocked": (path.name, kind) in pending, "targets": op.get("targets", []),
             "completed": op.get("completed", []), "phase": op.get("phase"),
             "imported": op.get("imported"), "error": op.get("error"),
-            "restore_target": op.get("target"), "external": info.get("external") is not None,
+            "restore_target": op.get("target"), "direction": op.get("direction"), "external": info.get("external") is not None,
         })
     return result
 

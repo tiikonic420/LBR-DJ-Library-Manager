@@ -745,6 +745,7 @@ with (
                      factory=self.factory if seed else None, seed_entry=entry)
 
     def test_real_upstream_shortage_and_cold_qualification_zero_through_eight(self):
+        from contextlib import closing
         import sqlite3
         from rekord_compatibility import CHECKS
 
@@ -752,7 +753,7 @@ with (
         music = self.root / "Music"
         for count in range(8, -1, -1):
             with self.subTest(local_tracks=count):
-                with sqlite3.connect(self.source) as conn:
+                with closing(sqlite3.connect(self.source)) as conn, conn:
                     conn.execute("DELETE FROM djmdCue WHERE CAST(ContentID AS INTEGER) > ?", (count,))
                     conn.execute("DELETE FROM djmdContent WHERE CAST(ID AS INTEGER) > ?", (count,))
                 before = fingerprint(self.source.parent)
@@ -1591,6 +1592,41 @@ with (
             recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw)
         self.assertEqual(fingerprint(self.source.parent), imported)
         self.assertEqual({p: p.read_bytes() for p in media}, media)
+
+    def test_repair_transaction_tampered_checkpoint_blocks_all_other_mutation(self):
+        from rekord_batch_sync import require_no_interruption
+        from rekord_recovery import REPAIR, DIVERGENT, backup_root, read_record, write_record, unresolved
+        from rekord_repair_transaction import apply, prepare, recover
+
+        self.repair_fixture(11)
+        root = backup_root()
+        kw = {"factory": self.factory, "running": rekordbox.is_running,
+              "identity": lambda _: ("7.2.19", {})}
+        plan = prepare(self.source, **kw)
+        def interrupt(_):
+            raise RuntimeError("interruption de test")
+        with self.assertRaisesRegex(RuntimeError, "interruption"):
+            apply(self.source, plan, root=root, confirmed=True, checkpoint=interrupt, **kw)
+        identifier = next(root.iterdir()).name
+        journal_path = root / identifier / REPAIR
+        initial = read_record(journal_path)
+        write_record(journal_path, dict(initial, state="verified"))
+        self.assertEqual(unresolved(root)[0][2]["state"], "unreadable")
+        with self.assertRaisesRegex(RuntimeError, "non résolu"):
+            require_no_interruption()
+        write_record(journal_path, initial)
+        recover(self.source, identifier, root=root, action="resume", confirmed=True, **kw)
+        self.assertEqual(unresolved(root), [])
+        identifier = apply(self.source, prepare(self.source, **kw), root=root, confirmed=True, **kw)
+        before = fingerprint(self.source.parent)
+        marker = root / identifier / DIVERGENT
+        def tamper(_):
+            marker.write_bytes(marker.read_bytes() + b" ")
+        with self.assertRaisesRegex(RuntimeError, "snapshot divergent non vérifié"):
+            recover(self.source, identifier, root=root, action="rollback", confirmed=True,
+                    checkpoint=tamper, **kw)
+        self.assertEqual(fingerprint(self.source.parent), before)
+        self.assertEqual(unresolved(root)[0][2]["state"], "unreadable")
 
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch

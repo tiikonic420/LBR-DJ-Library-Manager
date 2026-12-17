@@ -11,8 +11,8 @@ import time
 from rekord_diagnostic import junction, regular, require_clean
 from rekord_local_sync import runtime_identity, sha
 from rekord_recovery import (
-    DIVERGENT, REPAIR, assert_live, backup_path, backup_root, describe, operation_lock,
-    read_record, stage_pair, unresolved, write_record,
+    DIVERGENT, REPAIR, assert_live, backup_path, backup_root, checked_repair, describe, operation_lock,
+    stage_pair, unresolved, write_record,
 )
 from rekord_repair_preview import XML_NAME, media_manifest, preview_copy
 
@@ -186,7 +186,7 @@ def apply(db, plan, *, root, factory, running, confirmed=False, identity=transac
             install_xml(db, payload, record["after"][XML_NAME], validate_write)
             checkpoint("apply_after_replace")
             verify_repaired(db, record, factory, running, identity)
-            journal(folder / REPAIR, dict(state, state="verified"))
+            journal(folder / REPAIR, dict(state, state="verified", observed_sha256=record["after"]))
             return identifier
 
 
@@ -201,14 +201,9 @@ def recover(db, identifier, *, root, action, factory, running, confirmed=False,
         folder = backup_path(root, identifier)
         if any(other != identifier or kind != "repair" for other, kind, _ in unresolved(root)):
             raise RuntimeError("Une autre opération est interrompue")
-        record = read_record(folder / DIVERGENT)
-        state = read_record(folder / REPAIR)
-        if (state.get("manifest_sha256") != sha(folder / DIVERGENT)
-                or state.get("state") not in {"pending", "verified"}
-                or state.get("direction") not in {"apply", "rollback"}
-                or record.get("format") != 1 or record.get("state") != "divergent"
-                or record.get("source") != str(db) or require_clean(folder) != record.get("before")):
-            raise RuntimeError("Journal ou snapshot divergent non vérifié")
+        record, state = checked_repair(folder)
+        if record["source"] != str(db):
+            raise RuntimeError("Snapshot destiné à une autre bibliothèque")
         current = require_clean(db.parent)
         if current == record["before"]:
             # Nothing needs to be overwritten. Seal an interrupted pre-write state,
@@ -216,22 +211,73 @@ def recover(db, identifier, *, root, action, factory, running, confirmed=False,
             if state["state"] == "verified" and state["direction"] == "apply":
                 raise RuntimeError("Bibliothèque modifiée après la réparation")
             verify_state(db, record, "before", running, identity)
-            journal(folder / REPAIR, dict(state, state="verified", direction="rollback"))
+            journal(folder / REPAIR, dict(state, state="verified", direction="rollback", observed_sha256=record["before"]))
             return "divergent"
         if current != record["after"]:
             raise RuntimeError("État inconnu. Récupération refusée")
         verify_repaired(db, record, factory, running, identity)
         if action == "resume" and state["direction"] == "apply":
-            journal(folder / REPAIR, dict(state, state="verified"))
+            journal(folder / REPAIR, dict(state, state="verified", observed_sha256=record["after"]))
             return "repaired"
         if action != "rollback" or (state["direction"] == "rollback" and state["state"] == "verified"):
             raise RuntimeError("Le retour arrière doit être confirmé")
-        state = dict(state, state="pending", direction="rollback")
+        state = dict(state, state="pending", direction="rollback", observed_sha256=None)
         journal(folder / REPAIR, state)
         checkpoint("rollback_before_replace")
-        install_xml(db, folder / XML_NAME, record["before"][XML_NAME],
-                    lambda: verify_state(db, record, "after", running, identity))
+        def validate_rollback():
+            if checked_repair(folder) != (record, state):
+                raise RuntimeError("Snapshot ou journal modifié avant le retour arrière")
+            verify_state(db, record, "after", running, identity)
+
+        install_xml(db, folder / XML_NAME, record["before"][XML_NAME], validate_rollback)
         checkpoint("rollback_after_replace")
         verify_state(db, record, "before", running, identity)
-        journal(folder / REPAIR, dict(state, state="verified"))
+        journal(folder / REPAIR, dict(state, state="verified", observed_sha256=record["before"]))
         return "divergent"
+
+
+def main():
+    import argparse
+    import sys
+    from contextlib import redirect_stdout
+    from dataclasses import asdict
+
+    parser = argparse.ArgumentParser(description="Réparation transactionnelle RekordSync")
+    parser.add_argument("operation", choices=("prepare", "apply", "resume", "rollback"))
+    parser.add_argument("--db", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        if os.environ.get("LBR_REPAIR_ENGINE") != "1":
+            raise RuntimeError("Réparation indisponible dans cette édition")
+        from rbsync import rekordbox
+        from rekord_diagnostic import diagnose
+        from rbsync_entry import install_windows_close_fix
+        install_windows_close_fix()
+        payload = json.load(sys.stdin)
+        kw = {"factory": rekordbox.Library, "running": rekordbox.is_running}
+        root = backup_root()
+        with redirect_stdout(sys.stderr):
+            if args.operation == "prepare":
+                if unresolved(root):
+                    raise RuntimeError("Ouvre « Sauvegardes adaptatives » pour résoudre l’opération interrompue.")
+                preflight = diagnose(args.db, **kw)
+                plan = prepare(args.db, **kw) if preflight["code"] == "xml_sqlite_mismatch" else None
+                result = {"plan": asdict(plan) if plan is not None else None}
+            elif args.operation == "apply":
+                value = payload["plan"]
+                plan = RepairPlan(value["evidence"], value["expires"], tuple(map(tuple, value["nodes"])))
+                identifier = apply(args.db, plan, root=root, confirmed=payload.get("confirmed"), **kw)
+                result = {"state": "repaired", "id": identifier}
+            else:
+                state = recover(args.db, payload["id"], root=root, action=args.operation,
+                                confirmed=payload.get("confirmed"), **kw)
+                result = {"state": state}
+        print(json.dumps(result, ensure_ascii=True))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=True))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

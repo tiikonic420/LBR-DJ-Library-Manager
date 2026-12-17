@@ -182,6 +182,47 @@ class DialogTests(unittest.TestCase):
             finally:
                 manager.close()
 
+    def test_repair_action_cancellation_and_fresh_import_preview(self):
+        from unittest.mock import Mock, call
+        from rekord_adaptive_ui import prepare_with_repair, repair_text
+        plan = {"nodes": [["123", "root"]], "evidence": "opaque", "expires": 999}
+        prepare = Mock(return_value={"import_preview": True})
+        repair = Mock(side_effect=[{"plan": plan}, {"state": "repaired"}])
+        validate = Mock()
+        area = work_area(self.app)
+        with patch.dict(os.environ, {"LBR_REPAIR_ENGINE": "1"}):
+            self.exercise_modal(self.app, area, "réparation", lambda: prepare_with_repair(
+                prepare, repair, lambda receipt: StudioDialogs(self.app).confirm(
+                    "Réparation", repair_text(receipt), "Appliquer la réparation"), validate), None, 2)
+            repair.assert_called_once_with("prepare")
+            prepare.assert_not_called()
+            validate.assert_not_called()
+            repair = Mock(side_effect=[{"plan": plan}, {"state": "repaired"}])
+            outcome = prepare_with_repair(prepare, repair, lambda _: True, validate)
+            self.assertEqual(outcome, {"import_preview": True})
+            self.assertEqual(repair.call_args_list, [call("prepare"),
+                                                     call("apply", {"plan": plan, "confirmed": True})])
+            prepare.assert_called_once_with()
+            self.assertEqual(validate.call_count, 2)
+
+    def test_repair_snapshot_has_dedicated_actions(self):
+        area = work_area(self.app)
+        row = {"id": "test", "reason": "Réparation", "integrity": "divergent",
+               "phase": None, "state": "pending", "blocked": True, "direction": "apply",
+               "kind": "repair", "completed": [], "targets": [], "created": None, "version": None, "size": 0}
+        with patch.dict(os.environ, {"LBR_REPAIR_ENGINE": "1"}), patch.object(BackupManager, "refresh"):
+            manager = BackupManager(self.app, object())
+            try:
+                manager.render([row])
+                self.app.update()
+                self.assertTrue(manager.restore_button.instate(["disabled"]))
+                self.assertTrue(all(not button.instate(["disabled"]) for button, _ in manager.repair_buttons))
+                self.verify_actions(manager.win, area, "actions de récupération XML")
+                manager.render([dict(row, state="unreadable", integrity="corrupt")])
+                self.assertTrue(all(button.instate(["disabled"]) for button, _ in manager.repair_buttons))
+            finally:
+                manager.close()
+
     def test_escape_and_return_cancel_with_native_work_area(self):
         area = work_area(self.app)
         self.assertGreater(area[2] - area[0], 300)

@@ -1,3 +1,4 @@
+import os
 """Backup manager and restore preview integrated with the RekordSync workspace."""
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ STATES = {"verified": "Réussie", "pending": "Interrompue (journal en cours)",
           "interrupted": "Interrompue", "unreadable": "Journal illisible",
           "unverified": "Non vérifiée"}
 INTEGRITY = {"verified": "SHA-256 vérifié", "corrupt": "Corrompue / illisible",
-             "not_verified": "Non vérifiée"}
+             "not_verified": "Non vérifiée", "divergent": "Snapshot divergent"}
 PHASES = {"before_changes": "Avant les écritures", "import_started": "Import commencé",
           "import_verified": "Import vérifié", "playlists": "Écriture des playlists",
           "verified": "Vérifications terminées", "installation": "Remplacement DB/XML"}
@@ -45,7 +46,9 @@ def detail_text(row):
         lines.append("Une opération reste à examiner. La synchronisation est bloquée.")
         if row.get("restore_target"):
             lines.append("Pour reprendre la restauration, sélectionner : " + row["restore_target"])
-    if row.get("kind") == "restore":
+    if row.get("kind") == "repair":
+        lines.append("Copie réservée au retour arrière dédié de la réparation.")
+    elif row.get("kind") == "restore":
         lines.append("Fichiers remplacés ou vérifiés : " + (", ".join(row["completed"]) or "Aucun confirmé"))
     else:
         verified = row["completed"]
@@ -141,6 +144,11 @@ class BackupManager:
         self.refresh_button = footer.add("Vérifier les sauvegardes", self.refresh)
         self.restore_button = footer.add("Simuler la restauration", self.restore, "Orange.TButton")
         self.restore_button.state(["disabled"])
+        self.repair_buttons = []
+        if os.environ.get("LBR_REPAIR_ENGINE") == "1":
+            for label, action in (("Reprendre la réparation", "resume"), ("Retour arrière XML", "rollback")):
+                button = footer.add(label, lambda action=action: self.recover_repair(action))
+                self.repair_buttons.append((button, action))
         self.close_button = footer.add("Fermer", self.close)
         app.theme_scope(self.win)
         app.color_native(self.win)
@@ -164,6 +172,12 @@ class BackupManager:
         self.detail.configure(state="disabled")
         ready = bool(row and row["integrity"] == "verified" and not self.busy)
         self.restore_button.state(["!disabled"] if ready else ["disabled"])
+        for button, action in self.repair_buttons:
+            allowed = bool(row and row["kind"] == "repair" and row["integrity"] == "divergent"
+                           and not self.busy
+                           and ((row["blocked"] and row.get("direction") == "apply") if action == "resume"
+                                else (row.get("direction") == "apply" or row["blocked"])))
+            button.state(["!disabled"] if allowed else ["disabled"])
 
     def render(self, rows):
         self.rows = {row["id"]: row for row in rows}
@@ -189,7 +203,7 @@ class BackupManager:
         self.busy = True
         self.refresh_button.state(["disabled"])
         self.close_button.state(["disabled"])
-        self.restore_button.state(["disabled"])
+        self.show_detail()
         self.progress.start(title)
 
         def finish():
@@ -214,6 +228,38 @@ class BackupManager:
         self.run("Vérification des sauvegardes",
                  lambda: recovery_command(self.module, "inventory"),
                  lambda report: self.render(report["backups"]))
+
+    def recover_repair(self, action):
+        selected = self.tree.selection()
+        row = self.rows.get(selected[0]) if selected else None
+        if not row or row["kind"] != "repair" or row["integrity"] != "divergent":
+            return
+
+        def work():
+            from rekord_adaptive_ui import run_repair
+            title, detail = (
+                ("Retour arrière XML", "Le XML divergent d’origine sera rétabli. Garde Rekordbox fermé.")
+                if action == "rollback" else
+                ("Reprendre la réparation", "L’état actuel sera vérifié. Si le XML n’a pas été remplacé, "
+                 "un nouvel aperçu sera nécessaire.")
+            )
+            if not self.dialogs.confirm(title, detail, title, parent=self.win):
+                return None
+            result = run_repair(self.module, action, {"id": row["id"], "confirmed": True})
+            return result, recovery_command(self.module, "inventory")
+
+        def done(value):
+            if value is None:
+                return
+            result, inventory = value
+            self.render(inventory["backups"])
+            detail = ("Réparation vérifiée. Relance la synchronisation pour obtenir un nouvel aperçu d’import."
+                      if result["state"] == "repaired" else
+                      "Le XML d’origine divergent est en place. La réparation n’est pas appliquée. "
+                      "Relance la synchronisation pour obtenir un nouveau plan.")
+            self.dialogs.showinfo("Récupération de la réparation", detail, parent=self.win)
+
+        self.run("Récupération de la réparation", work, done)
 
     def restore(self):
         selected = self.tree.selection()
