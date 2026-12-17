@@ -83,7 +83,10 @@ jobs:
           if ($audio -notmatch 'Ran 7 tests' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete' }
       - name: Reproducible benchmark (synthetic 20 000 tracks)
         shell: pwsh
-        run: python -W ignore Tests/benchmark_rekordsync.py --tracks 20000 --playlists 200 --out .build-portable/benchmark.json
+        run: |
+          # The pinned dependencies live in the build venv, not in the runner's Python.
+          ./.build-portable/venv313/Scripts/python.exe -W ignore Tests/benchmark_rekordsync.py --tracks 20000 --playlists 200 --out .build-portable/benchmark.json
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error title=Benchmark::benchmark_rekordsync.py a échoué'; throw 'Benchmark failed' }
       - name: Dependency provenance and known vulnerabilities
         shell: pwsh
         run: |
