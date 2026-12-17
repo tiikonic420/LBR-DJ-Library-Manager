@@ -44,6 +44,8 @@ uniquement.
 
 ### Audit final
 - Tri des colonnes *Date*, *Taille*, *Volume* par valeur réelle (était alphabétique).
+- Tri des grands tableaux sans gel de l'interface (réinsertion par blocs ; 20 000 lignes :
+  1,3 à 1,8 s de blocage auparavant), sélection conservée.
 - Rapport de diagnostic : identité actuelle ajoutée (le fichier figé `diagnostics.py`
   annonçait « 4.0 RC2 », libellé conservé sous `application_historique`).
 - Imports inutilisés retirés de `dashboard.py` et `rekord_delete.py`.

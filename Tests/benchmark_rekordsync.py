@@ -59,6 +59,7 @@ def build(root: Path, tracks: int, playlists: int, synced: bool):
         pls.append(("1000", 1, "MUSIQUE", 1, "root"))
         nodes.append((1000, 0, 1))
     cid = 1
+    width = max(5, len(str(tracks)))   # 100 000+ tracks: keep name order == numeric order
     for p in range(playlists):
         folder = src / f"GENRE {p:03d}"
         folder.mkdir(parents=True)
@@ -67,7 +68,7 @@ def build(root: Path, tracks: int, playlists: int, synced: bool):
             pls.append((pid, p + 1, folder.name, 0, "1000"))
             nodes.append((int(pid), 1000, 0))
         for t in range(per):
-            path = folder / f"Artist {cid:05d} - Title {cid:05d}.mp3"
+            path = folder / f"Artist {cid:0{width}d} - Title {cid:0{width}d}.mp3"
             path.write_bytes(b"")
             if synced:
                 content.append((str(cid), str(path), f"Title {cid}", f"uuid-{cid}", 0, now, now))
