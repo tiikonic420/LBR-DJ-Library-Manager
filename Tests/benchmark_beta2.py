@@ -28,6 +28,35 @@ sys.path[:0] = [str(args.source), str(args.source / "modules")]
 report = {"label": args.label, "python": sys.version.split()[0], "files": args.files, "results": {}}
 R = report["results"]
 
+
+def memory_mb():
+    """Working set and peak working set of this process, in MB (Windows; None elsewhere)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+    counters = Counters()
+    counters.cb = ctypes.sizeof(Counters)
+    psapi = ctypes.WinDLL("psapi")
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    if not psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+        return None
+    return {"working_set_mb": round(counters.WorkingSetSize / 2**20, 1),
+            "peak_mb": round(counters.PeakWorkingSetSize / 2**20, 1)}
+
+
+MEMORY = R.setdefault("memory", {})
+MEMORY["process_start"] = memory_mb()
+
 # ------------------------------------------------------------- catalogue
 from library_services import Catalogue
 music = Path(temp.name) / "music"
@@ -56,6 +85,7 @@ if hasattr(catalogue, "overview"):
     start = time.perf_counter()
     catalogue.overview()
     R["overview_ms"] = round((time.perf_counter() - start) * 1000, 1)
+MEMORY["after_catalogue_index"] = memory_mb()
 
 # ------------------------------------------------------------- GUI
 import rekordbox_serato_v1_4 as se
@@ -90,6 +120,7 @@ if dash is not None and getattr(dash, "first_paint", None):
     R["home_complete_s"] = round(time.perf_counter() - start, 3)
 settle()
 R["startup_to_idle_s"] = round(time.perf_counter() - start, 3)
+MEMORY["app_idle"] = memory_mb()
 first, again = {}, {}
 for key in list(app.nav):
     t = time.perf_counter()
@@ -106,6 +137,7 @@ R["page_first_open_ms"] = first
 R["page_switch_ms"] = again
 R["page_switch_median_ms"] = round(statistics.median(again.values()), 1)
 R["page_switch_max_ms"] = max(again.values())
+MEMORY["all_pages_open"] = memory_mb()
 try:
     import lbr_design as D
     from tkinter import ttk
@@ -129,7 +161,13 @@ try:
     R["table_50k_load_s"] = round(done[0] - t, 3)
     R["table_50k_max_ui_gap_ms"] = round(max(gaps), 1) if gaps else None
     R["table_50k_rows"] = len(table.tree.get_children())
+    MEMORY["table_50k_loaded"] = memory_mb()
     host.destroy()
+    del rows, table
+    import gc
+    gc.collect()
+    settle()
+    MEMORY["table_50k_released"] = memory_mb()
 except ImportError:
     R["table_50k_load_s"] = "absent de cette version"
 app.hub.shutdown()

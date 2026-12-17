@@ -977,6 +977,7 @@ class DeleteDialog:
 
     def show(self):
         from integrated_ui import label, table
+        from lbr_design import ScrollArea
         from studio_dialogs import StudioActions, fit_dialog, scaled, wrap_title
         owner, preview = self.owner, self.preview
         app = owner.root_app
@@ -1014,25 +1015,30 @@ class DeleteDialog:
         if folder:
             inside = [f"{t['playlists']} playlist(s)"] + ([f"{t['folders']} sous-dossier(s)"] if t["folders"] else [])
             summary += " Supprimés avec lui : " + " et ".join(inside) + "."
-        label(panel, summary, "Muted.TLabel")
+        # Scrollable body: on a small or highly scaled screen nothing is clipped (the buttons
+        # stay fixed below); with room to spare, the body fills the window and the tables grow.
+        scroll = ScrollArea(panel, style="Panel.TFrame")
+        scroll.pack(fill="both", expand=True)
+        body = scroll.body
+
+        def stretch(event=None):
+            available = scroll.canvas.winfo_height()
+            if available > 1:
+                scroll.canvas.itemconfigure(scroll.window, height=max(available, body.winfo_reqheight()))
+        scroll.canvas.bind("<Configure>", lambda e: stretch(), add="+")
+        body.bind("<Configure>", lambda e: stretch(), add="+")
+        label(body, summary, "Muted.TLabel")
         if preview["blocking"]:
-            label(panel, "SUPPRESSION IMPOSSIBLE POUR L'INSTANT", "Section.TLabel")
+            label(body, "SUPPRESSION IMPOSSIBLE POUR L'INSTANT", "Section.TLabel")
             for text in preview["blocking"]:
-                label(panel, "⛔ " + text, "Danger.TLabel")
+                label(body, "⛔ " + text, "Danger.TLabel")
         if preview.get("running"):
-            label(panel, "Rekordbox est ouvert : ferme-le complètement avant de confirmer.", "Danger.TLabel")
+            label(body, "Rekordbox est ouvert : ferme-le complètement avant de confirmer.", "Danger.TLabel")
 
-        if folder and len(preview["elements"]) > 1:
-            label(panel, "ÉLÉMENTS SUPPRIMÉS AVEC LE DOSSIER", "Section.TLabel")
-            elements = table(panel, ("kind", "tracks"), ("Chemin", "Type", "Morceaux"), (420, 150, 90), True,
-                             height=min(5, len(preview["elements"])))
-            for e in preview["elements"]:
-                kind = e["kind"] + ("" if e["live"] else " (déjà supprimée dans Rekordbox)")
-                elements.insert("", "end", text=e["path"], values=(kind, e["tracks"]))
-
+        # Modes and notes sit just above the buttons; the two tables take the remaining height.
         self.mode = tk.StringVar(win, value="playlist_only")
-        box = ttk.Frame(panel, style="Panel.TFrame")
-        box.pack(fill="x", pady=(8, 2))
+        box = ttk.Frame(body, style="Panel.TFrame")
+        box.pack(side="bottom", fill="x", pady=(8, 2))
         label(box, "QUE FAIRE DES MORCEAUX ?", "Section.TLabel")
         ttk.Radiobutton(box, text=f"Supprimer uniquement {'le dossier' if folder else 'la playlist'} (recommandé)",
                         value="playlist_only", variable=self.mode, command=self._mode_changed).pack(anchor="w")
@@ -1048,9 +1054,36 @@ class DeleteDialog:
         if not preview["candidates"]:
             cleanup.state(["disabled"])
 
-        label(panel, "MORCEAUX CONCERNÉS", "Section.TLabel")
-        self.tracks = table(panel, ("artist", "cues", "status"), ("Morceau", "Artiste", "Cues", "Après suppression"),
-                            (300, 180, 60, 300), True, height=6)
+        total_rows = len(preview["candidates"]) + len(preview["kept"])
+        hidden = total_rows - min(total_rows, self.MAX_ROWS)
+        notes = list(preview.get("warnings") or []) + list(preview.get("notes") or [])
+        if hidden > 0:
+            notes.append(f"{hidden} autre(s) morceau(x) non affiché(s) dans ce tableau.")
+        notes.append("Avant l'écriture : nouvelle vérification de l'aperçu, sauvegarde vérifiée (SHA-256) et journal. "
+                     "La sauvegarde reste restaurable depuis « Sauvegardes et récupération ».")
+        notes_label = label(body, "\n".join("ℹ " + n for n in notes), "Muted.TLabel")
+        notes_label.pack_configure(side="bottom")
+
+        middle = ttk.Frame(body, style="Panel.TFrame")
+        middle.pack(fill="both", expand=True)
+        middle.columnconfigure(0, weight=1)
+        def section(title, row, weight):
+            ttk.Label(middle, text=title, style="Section.TLabel").grid(row=row, column=0, sticky="ew", pady=(0, 5))
+            holder = ttk.Frame(middle, style="Panel.TFrame")
+            holder.grid(row=row + 1, column=0, sticky="nsew", pady=(0, 6))
+            middle.rowconfigure(row + 1, weight=weight)
+            return holder
+
+        row = 0
+        if folder and len(preview["elements"]) > 1:
+            elements = table(section("ÉLÉMENTS SUPPRIMÉS AVEC LE DOSSIER", row, 1), ("kind", "tracks"),
+                             ("Chemin", "Type", "Morceaux"), (420, 150, 90), True, height=min(4, len(preview["elements"])))
+            for e in preview["elements"]:
+                kind = e["kind"] + ("" if e["live"] else " (déjà supprimée dans Rekordbox)")
+                elements.insert("", "end", text=e["path"], values=(kind, e["tracks"]))
+            row += 2
+        self.tracks = table(section("MORCEAUX CONCERNÉS", row, 2), ("artist", "cues", "status"),
+                            ("Morceau", "Artiste", "Cues", "Après suppression"), (300, 180, 60, 300), True, height=5)
         self.candidate_rows = []
         shown = 0
         for c in preview["candidates"]:
@@ -1067,13 +1100,6 @@ class DeleteDialog:
             self.tracks.insert("", "end", text=k["title"] or Path(k["path"]).name,
                                values=(k["artist"], k["cues"] or "", "Conservé — utilisé dans " + where))
             shown += 1
-        hidden = len(preview["candidates"]) + len(preview["kept"]) - shown
-        notes = list(preview.get("warnings") or []) + list(preview.get("notes") or [])
-        if hidden > 0:
-            notes.append(f"{hidden} autre(s) morceau(x) non affiché(s) dans ce tableau.")
-        notes.append("Avant l'écriture : nouvelle vérification de l'aperçu, sauvegarde vérifiée (SHA-256) et journal. "
-                     "La sauvegarde reste restaurable depuis « Sauvegardes et récupération ».")
-        label(panel, "\n".join("ℹ " + n for n in notes), "Muted.TLabel")
         self._mode_changed()
 
         footer.add("Annuler", lambda: self.close(None))

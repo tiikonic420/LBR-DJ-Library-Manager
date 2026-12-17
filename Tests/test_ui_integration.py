@@ -178,6 +178,53 @@ try:
         check(f"{name}_report_inside", fully_inside(report.window.win, area))
         check(f"{name}_report_buttons_visible", buttons_visible(report.window.win))
         report.window.close()
+        # Beta 3: RekordSync deletion dialog, large folder (synthetic preview, nothing written).
+        from rekordsync_v6 import DeleteDialog
+        rekord = app.ensure_module("RekordSync")
+        tracks = [{"title": f"Titre fictif {i}", "artist": "Artiste", "path": f"C:/Fictif/{i}.mp3", "cues": i % 4}
+                  for i in range(3000)]
+        delete_preview = {
+            "target": {"path": "Gigs / Été 2026 avec un nom de dossier très long pour vérifier le retour à la ligne",
+                       "kind": "dossier"},
+            "totals": {"tracks": 3000, "collection": 52000, "playlists": 40, "folders": 3, "candidates": 2000, "kept": 1000},
+            "elements": [{"path": f"Gigs / Été 2026 / Playlist {i}", "kind": "playlist", "tracks": 75, "live": True}
+                         for i in range(43)],
+            "candidates": tracks[:2000], "candidates_with_cues": 1500,
+            "kept": [dict(t, used_in=["Warm Up", "Peak"], uses=3) for t in tracks[2000:]],
+            "blocking": [], "running": True, "warnings": ["Une playlist intelligente référence ce dossier."], "notes": []}
+        def radios_visible(win):
+            """Both modes are on screen, directly or once the body is scrolled to them."""
+            found, canvases, stack = [], [], [win]
+            while stack:
+                w = stack.pop()
+                stack.extend(w.winfo_children())
+                if isinstance(w, ttk.Radiobutton):
+                    found.append(w)
+                elif isinstance(w, tk.Canvas):
+                    canvases.append(w)
+            footer_top = min(b.winfo_rooty() for b in buttons(win) if b.winfo_ismapped())
+            def shown(radio):
+                return radio.winfo_ismapped() and win.winfo_rooty() <= radio.winfo_rooty() and \
+                    radio.winfo_rooty() + radio.winfo_height() <= footer_top
+            reachable = set()
+            for step in range(21):
+                for canvas in canvases:
+                    canvas.yview_moveto(step / 20)
+                app.update()
+                reachable |= {i for i, r in enumerate(found) if shown(r)}
+                if not canvases:
+                    break
+            for canvas in canvases:
+                canvas.yview_moveto(0)
+            return len(found) == 2 and reachable == {0, 1}
+        answer_next("Annuler", lambda w: holder.update(d_inside=fully_inside(w, area), d_visible=buttons_visible(w),
+                                                       d_radios=radios_visible(w),
+                                                       d_confirm=any(str(b.cget("text")) == "Supprimer…" and b.winfo_ismapped()
+                                                                     for b in buttons(w))))
+        check(f"{name}_delete_cancel_returns_none", DeleteDialog(rekord, delete_preview).show() is None)
+        check(f"{name}_delete_inside", holder.get("d_inside"))
+        check(f"{name}_delete_buttons_visible", holder.get("d_visible") and holder.get("d_confirm"))
+        check(f"{name}_delete_modes_visible", holder.get("d_radios"))
     studio_dialogs.work_area = real_area
     app.geometry("1280x820+20+20")
     app.update()
