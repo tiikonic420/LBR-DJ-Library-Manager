@@ -6,6 +6,7 @@ separate manual validation (Documentation/VALIDATION_SERATO.md).
 """
 import base64
 import importlib.util
+import os
 import struct
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Sources_application"), str(ROOT / "Sources_application" / "modules")]
@@ -51,12 +53,15 @@ def record(typ, body):
     return (typ, body)
 
 
-class SeratoMarkers(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+        # LBR's record of written markers goes to a private folder, never the real profile.
+        self.enterContext(patch.dict(os.environ, {"APPDATA": str(self.dir / "appdata")}))
         self.mod = load_module()
+        self.mod.HOTCUE_STATE_FILE = self.dir / "hotcue_state.json"
         self.cues = [dict(index=0, seconds=12.5, rgb=(204, 0, 0), name="Départ"),
                      dict(index=1, seconds=64.0, rgb=(0, 128, 255), name="Refrain")]
         self.loops = [dict(index=0, start=16.0, end=24.0, rgb=(39, 170, 225), name="Boucle")]
@@ -101,6 +106,8 @@ class SeratoMarkers(unittest.TestCase):
         self.assertIn(b"FLIP", types)
         self.assertEqual(dict(records)[b"FLIP"], b"\x00\x01Flip LBR\x00\x00\x00\x00\x00")
 
+
+class SeratoMarkers(Base):
     def test_no_existing_data_matches_historical_bytes(self):
         path = self.mp3(existing=None)
         SM.write_mp3(self.mod, str(path), self.cues, self.loops)
@@ -217,6 +224,144 @@ class SeratoMarkers(unittest.TestCase):
         # The historical parser transfers exactly the counted markers, nothing more.
         parsed = next(v for k, v in self.mod.parse_markers_by_path(str(xml)).items() if k.endswith("a.mp3"))
         self.assertEqual((len(parsed["cues"]), len(parsed["loops"])), (1, 8))
+
+
+class Beta3Audit(Base):
+    """Beta 3 audit of the Rekordbox → Serato marker transfer (synthetic files)."""
+
+    XML_MARKS = [
+        # Hot cues A..H (Num 0..7): exact positions, names with accents, colours (C without colour).
+        '<POSITION_MARK Name="Intro é" Type="0" Start="0.000" Num="0" Red="40" Green="226" Blue="20"/>',
+        '<POSITION_MARK Name="Drop" Type="0" Start="31.977" Num="1" Red="230" Green="40" Blue="40"/>',
+        '<POSITION_MARK Name="" Type="0" Start="45.0005" Num="3"/>',
+        '<POSITION_MARK Name="Break" Type="0" Start="95.512" Num="4" Red="16" Green="177" Blue="118"/>',
+        '<POSITION_MARK Name="Outro" Type="0" Start="241.333" Num="7" Red="255" Green="140" Blue="0"/>',
+        # Hot loop on pad C (Num 2) and two memory loops (Num -1), one memory cue.
+        '<POSITION_MARK Name="Loop C" Type="4" Start="64.000" End="72.000" Num="2" Red="255" Green="0" Blue="255"/>',
+        '<POSITION_MARK Name="" Type="4" Start="120.5" End="122.5" Num="-1"/>',
+        '<POSITION_MARK Name="ML" Type="4" Start="100.25" End="101.25" Num="-1" Red="10" Green="20" Blue="30"/>',
+        '<POSITION_MARK Name="Mémoire" Type="0" Start="15.0" Num="-1"/>',
+    ]
+
+    def xml(self, track, marks):
+        xml = self.dir / "rekordbox.xml"
+        loc = "file://localhost/" + str(track).replace("\\", "/").replace(" ", "%20")
+        xml.write_text('<DJ_PLAYLISTS><COLLECTION>'
+                       f'<TRACK TrackID="1" Location="{loc}">{"".join(marks)}</TRACK>'
+                       '</COLLECTION><PLAYLISTS/></DJ_PLAYLISTS>', encoding="utf-8")
+        return xml
+
+    def installed(self):
+        workspace = SimpleNamespace(store=BackupStore(self.dir / "backups"), checkpoint=lambda: None,
+                                    pending_snapshots=[], confirm_plan=lambda plan: True)
+        workspace.app = SimpleNamespace(hub=SimpleNamespace(ui=lambda fn, *a, **kw: fn(*a, **kw)))
+        install("Serato", self.mod, workspace)
+        self.mod.messagebox.showinfo = lambda *a, **k: None
+        self.logs = []
+        return SimpleNamespace(serato_path=SimpleNamespace(get=lambda: str(self.dir / "_Serato_")),
+                               write_log=self.logs.append, status=SimpleNamespace(set=lambda v: None))
+
+    def transfer(self, controller, path, marks):
+        markers = self.mod.parse_markers_by_path(str(self.xml(path, marks)))
+        found = markers.get(os.path.normcase(os.path.abspath(str(path))), {"cues": [], "loops": []})
+        self.mod.App.write_hotcues(controller, [(str(path), found)], quiet=True)
+        return found
+
+    def test_positions_names_colours_and_slots_from_rekordbox_xml(self):
+        controller = self.installed()
+        path = self.mp3(None)
+        self.transfer(controller, path, self.XML_MARKS)
+        records = SM.read_markers(str(path))
+        cues = {b[1]: SM.decode_cue(b) for t, b in records if t == b"CUE"}
+        loops = {b[1]: SM.decode_loop(b) for t, b in records if t == b"LOOP"}
+        # Hot cues keep their pad (A=0 … H=7) and their position to the millisecond.
+        self.assertEqual(sorted(cues), [0, 1, 3, 4, 7])
+        ms = {k: round(v["seconds"] * 1000) for k, v in cues.items()}
+        self.assertEqual(ms, {0: 0, 1: 31977, 3: 45000, 4: 95512, 7: 241333})
+        self.assertEqual(cues[0]["name"], "Intro é")
+        self.assertEqual(cues[1]["rgb"], (230, 40, 40))
+        self.assertEqual(cues[3]["rgb"], SM.DEFAULT_CUE_COLORS[3])   # no colour in Rekordbox: not black
+        # The hot loop of pad C becomes Serato saved loop 3 (slot 2); memory loops fill free slots by position.
+        self.assertEqual((loops[2]["start"], loops[2]["end"], loops[2]["name"]), (64.0, 72.0, "Loop C"))
+        self.assertEqual((loops[0]["start"], loops[0]["name"]), (100.25, "ML"))
+        self.assertEqual((loops[1]["start"], loops[1]["name"]), (120.5, "Memory Loop 2"))
+        self.assertEqual(loops[1]["rgb"], (39, 170, 225))
+        self.assertNotIn(15.0, [c["seconds"] for c in cues.values()])  # memory cue: not transferred
+        self.assertTrue(any("couleur Serato par défaut" in line for line in self.logs))
+
+    def test_every_supported_format_receives_the_same_markers(self):
+        controller = self.installed()
+        mp3 = self.mp3(None)
+        aiff = self.dir / "fictif.aiff"
+        aiff.write_bytes(aiff_bytes())
+        flac = self.dir / "fictif.flac"
+        flac.write_bytes(flac_bytes())
+        audio = FLAC(str(flac))
+        audio["SERATO_MARKERS_V2"] = [base64.b64encode((SM.FLAC_PREFIX + b"\x01\x01" + SM._wrap(b"\x01\x01\x00")).ljust(2000, b"\x00")).decode()]
+        audio.save()
+        results = []
+        for path in (mp3, aiff, flac):
+            self.transfer(controller, path, self.XML_MARKS)
+            results.append([(t, b) for t, b in SM.read_markers(str(path)) if t in (b"CUE", b"LOOP")])
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+
+    def test_repeated_transfer_changes_nothing(self):
+        controller = self.installed()
+        path = self.mp3(self.serato_existing)
+        self.transfer(controller, path, self.XML_MARKS)
+        first = path.read_bytes()
+        self.transfer(controller, path, self.XML_MARKS)
+        self.assertEqual(path.read_bytes(), first)
+
+    def test_cue_deleted_in_rekordbox_is_removed_unless_edited_in_serato(self):
+        controller = self.installed()
+        path = self.mp3(self.serato_existing)                 # Serato-only cue in slot 5 and loop 3
+        self.transfer(controller, path, self.XML_MARKS)
+        # In Serato the DJ renames the Rekordbox cue of slot 4 (Break) …
+        records = SM.read_markers(str(path))
+        edited = [(t, self.mod.cue_entry(4, 95.512, (16, 177, 118), "Break édité")[8:]) if t == b"CUE" and b[1] == 4
+                  else (t, b) for t, b in records]
+        tags = ID3(str(path))
+        tags.delall("GEOB:Serato Markers2")
+        tags.add(GEOB(encoding=0, mime="application/octet-stream", desc="Serato Markers2", data=SM.geob_payload(edited)))
+        tags.save(str(path), v2_version=4)
+        # … then cues D (Num 3), E (Num 4) and H (Num 7) are deleted in Rekordbox.
+        remaining = [m for m in self.XML_MARKS if 'Num="3"' not in m and 'Num="4"' not in m and 'Num="7"' not in m]
+        self.transfer(controller, path, remaining)
+        cues = {b[1]: SM.decode_cue(b) for t, b in SM.read_markers(str(path)) if t == b"CUE"}
+        self.assertNotIn(3, cues)                              # written by LBR, unchanged: removed
+        self.assertNotIn(7, cues)
+        self.assertEqual(cues[4]["name"], "Break édité")       # edited in Serato: kept
+        self.assertEqual(cues[5]["name"], "Serato seul")       # created in Serato: kept
+        self.assertTrue(any("Retirés car supprimés dans Rekordbox" in line for line in self.logs))
+
+    def test_id3_version_of_the_file_is_kept(self):
+        path = self.mp3(None)
+        tags = ID3(str(path))
+        tags.save(str(path), v2_version=3)
+        report = SM.write_mp3(self.mod, str(path), self.cues, self.loops)
+        self.assertEqual(report["id3"], "2.3")
+        self.assertEqual(ID3(str(path)).version[:2], (2, 3))
+        self.assertEqual(len(SM.read_markers(str(path))), 3)
+        v24 = self.dir / "v24.mp3"
+        v24.write_bytes(AUDIO)
+        SM.write_mp3(self.mod, str(v24), self.cues, self.loops)
+        self.assertEqual(ID3(str(v24)).version[:2], (2, 4))
+
+    def test_failed_file_is_proposed_again_next_time(self):
+        controller = self.installed()
+        good = self.mp3(None)
+        blank = self.dir / "pas_analyse.flac"
+        blank.write_bytes(flac_bytes())                        # never analysed by Serato: refused
+        items = [(str(good), {"cues": self.cues, "loops": []}), (str(blank), {"cues": self.cues, "loops": []})]
+        self.mod.App.write_hotcues(controller, items, quiet=True)
+        keys = [os.path.normcase(os.path.abspath(str(p))) for p in (good, blank)]
+        self.mod.save_hotcue_state({k: "signature" for k in keys})   # what the historical caller does
+        state = self.mod.load_hotcue_state()
+        self.assertEqual(state.get(keys[0]), "signature")
+        self.assertNotIn(keys[1], state)
+        self.assertTrue(any("seront proposés de nouveau" in line for line in self.logs))
 
 
 if __name__ == "__main__":

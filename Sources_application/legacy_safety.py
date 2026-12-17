@@ -173,7 +173,7 @@ def install(key, module, workspace):
         # Beta 2: slot-level merge keeps Serato data the transfer does not concern
         # (COLOR, BPMLOCK, FLIP, cues/loops in slots Rekordbox does not define).
         import serato_markers
-        run = {'collector': None}
+        run = {'collector': None, 'failed': set()}
         original = serato_markers.preserving_injector(module, lambda: run['collector'])
         write_hotcues = module.App.write_hotcues
         @functools.wraps(write_hotcues)
@@ -183,9 +183,28 @@ def install(key, module, workspace):
                 return write_hotcues(controller, items, *args, **kwargs)
             finally:
                 collector, run['collector'] = run['collector'], None
-                if collector.files:
+                collector.save()
+                run['failed'] = set(collector.failed)
+                if collector.files or collector.failed:
                     controller.write_log('\n=== BILAN DES MARQUEURS ===\n' + collector.summary())
         module.App.write_hotcues = reported_write
+        # Beta 3: the historical caller records the new signature of every file it tried,
+        # even when the write failed (for example a FLAC not yet analysed by Serato), so
+        # the file was never proposed again. Keep the previous signature for those files.
+        save_state = module.save_hotcue_state
+        @functools.wraps(save_state)
+        def save_state_without_failures(state):
+            failed, run['failed'] = run['failed'], set()
+            if failed:
+                previous = module.load_hotcue_state()
+                state = dict(state)
+                for key in failed:
+                    if key in previous:
+                        state[key] = previous[key]
+                    else:
+                        state.pop(key, None)
+            return save_state(state)
+        module.save_hotcue_state = save_state_without_failures
         @functools.wraps(original)
         def inject(path, *args, **kwargs):
             workspace.checkpoint()
@@ -258,7 +277,9 @@ def install(key, module, workspace):
                         if Path(path).suffix.lower() not in ('.mp3', '.aif', '.aiff', '.flac'):
                             skipped.append({'path': path, 'reason': 'Marqueurs non pris en charge ; WAV compatible avec les crates'})
                         else:
-                            changes.append({'path': path, 'after': marker, 'before': 'Marqueurs existants sauvegardés avant transfert ; emplacements non définis dans Rekordbox, couleur et BPM lock Serato conservés'})
+                            changes.append({'path': path, 'after': marker, 'before': 'Marqueurs existants sauvegardés avant transfert ; emplacements définis dans Rekordbox remplacés ; '
+                                                     'emplacements créés ou modifiés dans Serato, couleur du morceau et BPM lock conservés ; '
+                                                     'marqueurs écrits par LBR puis supprimés dans Rekordbox retirés'})
             # Say plainly what cannot be transferred (memory cues, extra memory loops, fades).
             import serato_markers
             try:

@@ -13,15 +13,52 @@ cues or loops in slots Rekordbox does not define. This layer:
   memory loops, fade/load markers, unsupported formats) instead of claiming success.
 
 Record layout (CUE/LOOP bodies) is the historical one, encoded by the pinned module.
+
+Beta 3 audit corrections (see Documentation/AUDIT_SERATO_BETA3.md):
+
+* repeated transfer: a cue/loop that LBR itself wrote in a slot and that Rekordbox no
+  longer defines is removed (2.3 behaviour), but only if Serato still holds exactly the
+  bytes LBR wrote; anything edited or created in Serato is kept;
+* a hot cue without colour in the XML (Red/Green/Blue absent → 0,0,0) gets the Serato
+  default colour of its slot instead of being written black;
+* the ID3 version of the file (v2.3 or v2.4) is kept instead of converting it to v2.4;
+* a file whose write failed is reported and retried on the next transfer.
 """
 import base64
+import json
 import os
 import struct
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SUPPORTED = (".mp3", ".aif", ".aiff", ".flac")
 FLAC_PREFIX = b"application/octet-stream\x00\x00Serato Markers2\x00"
+# Serato DJ Pro default hot cue colours by slot, as stored in Markers2 (community-documented
+# format: Mixxx / serato-tags). Used only for hot cues that have no colour in Rekordbox.
+DEFAULT_CUE_COLORS = ((0xCC, 0x00, 0x00), (0xCC, 0x88, 0x00), (0x00, 0x00, 0xCC), (0xCC, 0xCC, 0x00),
+                      (0x00, 0xCC, 0x00), (0xCC, 0x00, 0xCC), (0x00, 0xCC, 0xCC), (0x88, 0x00, 0xCC))
+
+
+def written_state_path():
+    base = Path(os.environ.get("APPDATA") or Path.home()) / "LBR-DJ-Library-Manager"
+    return base / "serato_markers_written.json"
+
+
+def path_key(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def prepare_cues(cues):
+    """Copy of the Rekordbox hot cues; a cue with no colour gets its slot's Serato default."""
+    out, defaulted = [], []
+    for cue in cues:
+        cue = dict(cue)
+        if not any(cue.get("rgb") or ()):
+            cue["rgb"] = DEFAULT_CUE_COLORS[int(cue["index"]) % 8]
+            defaulted.append(int(cue["index"]))
+        out.append(cue)
+    return out, defaulted
 
 
 class MarkersError(RuntimeError):
@@ -84,23 +121,35 @@ def _loop_body(module, loop):
     return module.loop_entry(loop["index"], loop["start"], loop["end"], loop.get("rgb", (39, 170, 225)), loop.get("name", ""))[9:]
 
 
-def merge(module, existing, cues, loops):
-    """Return (records, report). Rekordbox slots replace Serato slots; the rest is kept."""
+def merge(module, existing, cues, loops, previous=None):
+    """Return (records, report). Rekordbox slots replace Serato slots; the rest is kept.
+
+    ``previous`` maps "CUE:n"/"LOOP:n" to the hex body LBR wrote in that slot last time:
+    such a slot, now absent from Rekordbox and still byte-identical in Serato, is removed."""
+    previous = previous or {}
     cue_slots = {int(c["index"]) for c in cues}
     loop_slots = {int(l["index"]) for l in loops}
     colour, kept_cues, kept_loops, others = [], {}, {}, []
     report = {"cues": sorted(cue_slots), "loops": sorted(loop_slots), "replaced_cues": [], "replaced_loops": [],
-              "kept_cues": [], "kept_loops": [], "kept_records": []}
+              "kept_cues": [], "kept_loops": [], "kept_records": [], "removed_cues": [], "removed_loops": []}
     for typ, body in existing:
         if typ == b"CUE" and len(body) >= 2:
             slot = body[1]
-            (report["replaced_cues"] if slot in cue_slots else report["kept_cues"]).append(slot)
-            if slot not in cue_slots:
+            if slot in cue_slots:
+                report["replaced_cues"].append(slot)
+            elif previous.get(f"CUE:{slot}") == body.hex():
+                report["removed_cues"].append(slot)
+            else:
+                report["kept_cues"].append(slot)
                 kept_cues[slot] = body
         elif typ == b"LOOP" and len(body) >= 2:
             slot = body[1]
-            (report["replaced_loops"] if slot in loop_slots else report["kept_loops"]).append(slot)
-            if slot not in loop_slots:
+            if slot in loop_slots:
+                report["replaced_loops"].append(slot)
+            elif previous.get(f"LOOP:{slot}") == body.hex():
+                report["removed_loops"].append(slot)
+            else:
+                report["kept_loops"].append(slot)
                 kept_loops[slot] = body
         elif typ == b"COLOR":
             colour.append((typ, body))
@@ -116,6 +165,8 @@ def merge(module, existing, cues, loops):
     records += [(b"CUE", new_cues[k]) for k in sorted(new_cues)]
     records += [(b"LOOP", new_loops[k]) for k in sorted(new_loops)]
     records += others
+    report["written"] = {**{f"CUE:{k}": new_cues[k].hex() for k in cue_slots},
+                         **{f"LOOP:{k}": new_loops[k].hex() for k in loop_slots}}
     return records, report
 
 
@@ -137,11 +188,17 @@ def geob_payload(records):
 
 
 # ------------------------------------------------------------------ writers
-def _id3_merge(module, tags, cues, loops):
+def _id3_version(tags):
+    """Keep the file's ID3 version: v2.3 stays v2.3 (the historical writer forced v2.4)."""
+    version = getattr(tags, "version", None) or (2, 4, 0)
+    return 3 if tuple(version[:2]) == (2, 3) else 4
+
+
+def _id3_merge(module, tags, cues, loops, previous=None):
     from mutagen.id3 import GEOB
     current = [f for f in tags.getall("GEOB") if getattr(f, "desc", "") == "Serato Markers2"]
     existing = decode_geob(current[0].data) if current else []
-    records, report = merge(module, existing, cues, loops)
+    records, report = merge(module, existing, cues, loops, previous)
     keep = [f for f in tags.getall("GEOB") if getattr(f, "desc", "") != "Serato Markers2"]
     tags.delall("GEOB")
     for frame in keep:
@@ -151,29 +208,33 @@ def _id3_merge(module, tags, cues, loops):
     return report
 
 
-def write_mp3(module, path, cues, loops):
+def write_mp3(module, path, cues, loops, previous=None):
     from mutagen.id3 import ID3, ID3NoHeaderError
     try:
         tags = ID3(path)
     except ID3NoHeaderError:
         from mutagen.id3 import ID3 as New
         tags = New()
-    report = _id3_merge(module, tags, cues, loops)
-    tags.save(path, v2_version=4)
+    version = _id3_version(tags)
+    report = _id3_merge(module, tags, cues, loops, previous)
+    tags.save(path, v2_version=version)
+    report["id3"] = f"2.{version}"
     return report
 
 
-def write_aiff(module, path, cues, loops):
+def write_aiff(module, path, cues, loops, previous=None):
     from mutagen.aiff import AIFF
     audio = AIFF(path)
     if audio.tags is None:
         audio.add_tags()
-    report = _id3_merge(module, audio.tags, cues, loops)
-    audio.save()
+    version = _id3_version(audio.tags)
+    report = _id3_merge(module, audio.tags, cues, loops, previous)
+    audio.save(v2_version=version)
+    report["id3"] = f"2.{version}"
     return report
 
 
-def write_flac(module, path, cues, loops):
+def write_flac(module, path, cues, loops, previous=None):
     from mutagen.flac import FLAC
     audio = FLAC(path)
     values = audio.get("serato_markers_v2") or audio.get("SERATO_MARKERS_V2")
@@ -186,7 +247,7 @@ def write_flac(module, path, cues, loops):
     if not raw.startswith(FLAC_PREFIX) or not raw[len(FLAC_PREFIX):].startswith(b"\x01\x01"):
         raise MarkersError("Structure SERATO_MARKERS_V2 non reconnue.")
     existing = decode_geob(raw[len(FLAC_PREFIX):])
-    records, report = merge(module, existing, cues, loops)
+    records, report = merge(module, existing, cues, loops, previous)
     new_raw = FLAC_PREFIX + b"\x01\x01" + _wrap(serialize(records))
     if len(new_raw) > len(raw):  # the historical writer never grows Serato's container
         raise MarkersError("Les marqueurs dépassent la taille du conteneur Serato FLAC existant.")
@@ -237,24 +298,77 @@ def decode_loop(body):
     return {"index": body[1], "start": start / 1000, "end": end / 1000, "rgb": rgb, "name": name}
 
 
+def load_written():
+    try:
+        data = json.loads(written_state_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_written(updates):
+    """Atomically merge {path_key: {slot: hex}} into the record of what LBR wrote."""
+    if not updates:
+        return
+    path = written_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = load_written()
+    data.update(updates)
+    fd, temp = tempfile.mkstemp(prefix=".serato-written.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 class Collector:
-    """Per-run record of what each file received, kept and refused."""
+    """Per-run record of what each file received, kept, removed and refused."""
 
     def __init__(self):
         self.files = []
+        self.failed = {}      # path_key -> error
+        self.written = {}     # path_key -> {"CUE:n": hex, ...} for files written in this run
+        self._previous = None
+
+    def previous(self, key):
+        if self._previous is None:
+            self._previous = load_written()
+        return self._previous.get(key) or {}
+
+    def save(self):
+        save_written(self.written)
 
     def summary(self):
         lines = []
         kept_cues = sum(len(f["kept_cues"]) for f in self.files)
         kept_loops = sum(len(f["kept_loops"]) for f in self.files)
+        removed = sum(len(f.get("removed_cues", [])) + len(f.get("removed_loops", [])) for f in self.files)
+        defaulted = sum(len(f.get("default_colors", [])) for f in self.files)
         kept_records = sorted({r for f in self.files for r in f["kept_records"]})
         lines.append(f"Hot Cues écrits : {sum(len(f['cues']) for f in self.files)} • boucles écrites : "
                      f"{sum(len(f['loops']) for f in self.files)} (fichiers : {len(self.files)})")
+        replaced = sum(len(f["replaced_cues"]) + len(f["replaced_loops"]) for f in self.files)
+        if replaced:
+            lines.append(f"Emplacements Serato remplacés par ceux de Rekordbox : {replaced}")
+        if removed:
+            lines.append(f"Retirés car supprimés dans Rekordbox depuis le transfert précédent (écrits par LBR, "
+                         f"inchangés dans Serato) : {removed}")
         if kept_cues or kept_loops:
             lines.append(f"Conservés depuis Serato (emplacements non définis dans Rekordbox) : {kept_cues} cue(s), "
                          f"{kept_loops} boucle(s)")
+        if defaulted:
+            lines.append(f"Hot Cues sans couleur dans Rekordbox : {defaulted}, couleur Serato par défaut de leur "
+                         "emplacement")
         if kept_records:
             lines.append("Autres données Serato conservées : " + ", ".join(kept_records))
+        if self.failed:
+            lines.append(f"Fichiers non modifiés (erreur) : {len(self.failed)} ; ils seront proposés de nouveau "
+                         "au prochain transfert")
         return "\n".join(lines)
 
 
@@ -267,11 +381,24 @@ def preserving_injector(module, collector_ref):
         ext = Path(audio_path).suffix.lower()
         if ext not in writers:
             return original(audio_path, cues, loops or [])  # historical explicit rejection
-        report = writers[ext](module, audio_path, cues, loops or [])
-        report["path"] = str(audio_path)
         collector = collector_ref()
+        key = path_key(audio_path)
+        cues, defaulted = prepare_cues(cues)
+        previous = collector.previous(key) if collector is not None else load_written().get(key)
+        try:
+            report = writers[ext](module, audio_path, cues, loops or [], previous)
+        except Exception as exc:
+            if collector is not None:
+                collector.failed[key] = str(exc)
+            raise
+        report["path"] = str(audio_path)
+        report["default_colors"] = defaulted
+        written = report.pop("written", {})
         if collector is not None:
             collector.files.append(report)
+            collector.written[key] = written
+        else:
+            save_written({key: written})
         return report
     inject._lbr_preserving = True
     return inject
