@@ -1,7 +1,8 @@
 ﻿param(
     [switch]$AllowDownloads,
     [switch]$SkipTests,
-    [string]$Python313 = ''
+    [string]$Python313 = '',
+    [string]$WorkDir = ''  # short path if the checkout is deep (MAX_PATH)
 )
 # PERFORMANCE 3.0 — reproducible portable Windows x64 build (no MSI, no signature).
 # 1. isolated Python 3.13 venv with the pinned requirements and the bundled rbsync source
@@ -11,7 +12,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = Split-Path $PSScriptRoot -Parent
-$Work = Join-Path $Root '.build-portable'
+$Work = if ($WorkDir) { $WorkDir } else { Join-Path $Root '.build-portable' }
 $Venv = Join-Path $Work 'venv313'
 $Python = Join-Path $Venv 'Scripts\python.exe'
 $Version = (Get-Content (Join-Path $Root 'Sources_application\release_info.py') | Select-String "VERSION = '(.+)'").Matches[0].Groups[1].Value

@@ -36,7 +36,16 @@ Le diagnostic n'appelle que Python pour version/métadonnées puis rbsync --help
 
 Le test différentiel AST des moteurs utilise désormais la vraie source FINAL pour RekordSync : la référence RC2 antérieure ne contient pas son correctif validé. Les autres comparaisons gardent les références historiques. Le test d'invariant retire précisément le crochet de finalisation ajouté à TaskHub avant de vérifier l'identité de son ancien code. La surcouche du gestionnaire a des tests d'intégration dédiés. Les anciens tests non adaptés qui comparent toutes les différences au RC2 initial sont conservés dans l'audit initial ; ils ne définissent pas l'identité de FINAL.
 
+## PERFORMANCE 3.0 — RekordSync 6
+
+- `rekord_engine.py` : moteur autonome (processus séparé, événements JSON). Analyse, application transactionnelle, sauvegardes, journal, diagnostic, Smart Library Repair, qualification sur copie. Détails : REKORDSYNC_ENGINE6.md.
+- `modules/rekordsync_v6.py` : page LBR (Tk/ttk, styles LBR, StudioDialogs). Elle lance le moteur via `EngineCall`, ne bloque jamais le thread graphique et respecte le coordinateur TaskHub (réessai si occupé, livraison différée des résultats).
+- `LBR_DJ_Library_Manager_FINAL.py` remplace l'entrée `ENGINES['RekordSync']` par `rekordsync_v6` hors mode pilote Alpha ; `prepare_module` reconnaît `ENGINE6` et n'enveloppe pas ce module dans les anciens adaptateurs RekordSync (ses protections sont dans le moteur).
+- L'ancien `rekordsync_v5_0_6.py` reste dans les sources, identique à la référence.
+
 ## Distribution
+
+PERFORMANCE 3.0 : `Build/build_portable.ps1` produit le portable x64 (runtime privé, lanceur `Launcher.cs` recompilé en UTF-8, autocontrôles sur profil isolé, ZIP et SHA-256). Les paragraphes ci-dessous décrivent la chaîne historique.
 
 Le build Windows prépare un runtime privé Python 3.13 depuis un venv isolé, copie les sources, réutilise le lanceur natif vérifié et exécute les contrôles d'import/CLI. Les sources C/RC du lanceur et NSIS sont fournies. L'installateur candidat est configuré dans un répertoire et des clés/raccourcis distincts de la version stable. Aucun nouveau Setup d'application n'a été compilé ou exécuté dans cet environnement.
 
