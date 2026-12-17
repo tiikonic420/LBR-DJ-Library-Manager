@@ -117,7 +117,45 @@ def entry_of(win):
             return w
 
 
+def settle_or_explain(seconds=60):
+    """First display in bounded passes. If the window never becomes quiet (layout loop), fail and
+    name the widgets that keep moving instead of hanging until the runner's timeout."""
+    import collections
+    moving = collections.Counter()
+    sizes = collections.defaultdict(set)
+
+    def seen(event):
+        try:
+            moving[str(event.widget)] += 1
+            sizes[str(event.widget)].add((event.width, event.height))
+        except Exception:
+            pass
+    funcid = app.bind_all("<Configure>", seen, add="+")
+    end = time.monotonic() + seconds
+    quiet = False
+    while time.monotonic() < end and not quiet:
+        moving.clear()
+        window = time.monotonic() + 0.5
+        while time.monotonic() < window:
+            app.tk.dooneevent(2)
+        quiet = not moving
+    app.unbind_all("<Configure>")
+    if not quiet:
+        detail = []
+        for path, count in moving.most_common(8):
+            try:
+                widget = app.nametowidget(path)
+                text = str(widget.cget("text"))[:40] if "text" in widget.keys() else ""
+                kind = widget.winfo_class()
+            except Exception:
+                text, kind = "", "?"
+            detail.append(f"{count} {kind} {path[-80:]} {sorted(sizes[path])[:4]} {text!r}")
+        print("LAYOUT LOOP at start-up:", app.winfo_width(), "x", app.winfo_height(), "\n" + "\n".join(detail), flush=True)
+    return quiet
+
+
 try:
+    check("startup_layout_settles", settle_or_explain())
     app.update()
     check("scale_factor", abs(app.ui_factor - SCALE / 100) < 0.02)
     from tkinter import messagebox, simpledialog
@@ -262,6 +300,14 @@ try:
         flow.winfo_width = lambda: narrow
         force._lbr_fit()
         check("serato_force_markers_two_lines_when_narrow", "\n" in str(force.cget("text")))
+        # Hysteresis: a few pixels more (a scrollbar disappearing) must not switch back to one line,
+        # otherwise label, page height and scrollbar can alternate forever (RC2 CI hang).
+        flow.winfo_width = lambda: narrow + 30
+        force._lbr_fit()
+        check("serato_force_markers_no_flip_on_scrollbar_width", "\n" in str(force.cget("text")))
+        flow.winfo_width = lambda: narrow + 400
+        force._lbr_fit()
+        check("serato_force_markers_one_line_when_wide", "\n" not in str(force.cget("text")))
         flow.winfo_width = real_width
         force._lbr_fit()
         app.update()

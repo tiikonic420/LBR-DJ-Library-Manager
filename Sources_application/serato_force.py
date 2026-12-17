@@ -219,11 +219,20 @@ def add_button(app):
 
     def fit(event=None):
         # Long label: on a narrow row (large Windows scale, small screen) it goes on two lines
-        # instead of being cut. Depends on the row width only, so it cannot loop.
-        if str(button.cget("text")) == FORCE_TITLE:
+        # instead of being cut. The row width itself depends on the page scrollbar, which depends
+        # on the page height, which depends on this label: back to one line only with a margin
+        # wider than any scrollbar (hysteresis), otherwise the two states could alternate forever.
+        two = str(button.cget("text")) != FORCE_TITLE
+        if not two:
             single["width"] = button.winfo_reqwidth()      # follows scale and theme changes
         width = flow.winfo_width()
-        text = FORCE_TITLE if width <= 1 or single["width"] <= width else two_lines
+        margin = int(60 * float(flow.tk.call("tk", "scaling")) * 72 / 96)
+        if width <= 1:
+            return
+        if two:
+            text = FORCE_TITLE if single["width"] + margin <= width else two_lines
+        else:
+            text = FORCE_TITLE if single["width"] <= width else two_lines
         if str(button.cget("text")) != text:
             button.configure(text=text)
     button._lbr_fit = fit
