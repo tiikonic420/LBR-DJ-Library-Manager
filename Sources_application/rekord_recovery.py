@@ -17,6 +17,8 @@ from rekord_diagnostic import (PAIR, SIDECARS, check_pair_identity, database_evi
 
 BATCH = "lbr-batch-journal.json"
 RESTORE = "lbr-restore-journal.json"
+REPAIR = "lbr-repair-journal.json"
+DIVERGENT = "lbr-divergent.json"
 EXTERNAL = "lbr-recovery-snapshot.json"
 ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{3}(?:-[0-9]+)?\Z")
 VERSIONS = ("version", "installed_version", "product_version", "file_version")
@@ -100,11 +102,13 @@ def events(root):
     for folder in sorted(root.iterdir(), reverse=True):
         if not folder.is_dir():
             continue
-        for kind, file in (("batch", BATCH), ("restore", RESTORE)):
+        for kind, file in (("batch", BATCH), ("restore", RESTORE), ("repair", REPAIR)):
             path = folder / file
             try:
                 row = maybe_record(path)
                 if row is None:
+                    if kind == "repair" and (folder / DIVERGENT).exists():
+                        raise ValueError("Journal de réparation manquant")
                     continue
                 backup_path(root, folder.name)
                 if row.get("state") not in ("pending", "interrupted", "verified"):
@@ -154,7 +158,9 @@ def inventory(root, verify=True):
             sizes = {name: regular(path / name).st_size for name in FILES
                      if (path / name).exists()}
             status = "not_verified"
-            if verify and expected:
+            if kind == "repair":
+                status = "divergent"
+            elif verify and expected:
                 status = "verified" if fingerprint(path) == expected else "corrupt"
         except (OSError, ValueError, RuntimeError):
             manifest, info, sizes, status = {}, {}, {}, "corrupt"
@@ -255,6 +261,8 @@ def assert_live(db, hashes, running):
 
 def approved_backup(root, identifier, db, identity):
     folder = backup_path(root, identifier)
+    if any((folder / name).exists() or (folder / name).is_symlink() for name in (DIVERGENT, REPAIR)):
+        raise RuntimeError("Ce snapshot divergent exige un retour arrière dédié")
     manifest = read_record(folder / "manifest.json")
     batch = maybe_record(folder / BATCH) or {}
     restore = maybe_record(folder / RESTORE) or {}

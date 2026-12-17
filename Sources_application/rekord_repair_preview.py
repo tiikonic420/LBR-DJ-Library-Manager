@@ -236,7 +236,7 @@ def inspect_copy(db, factory, nodes, report=None, *, collect_media=False):
 
 
 @contextmanager
-def preview_copy(db, factory, running, *, identity=preview_identity, report=None):
+def preview_copy(db, factory, running, *, identity=preview_identity, report=None, evidence=None):
     """Yield a temporary, verified pair and a local plan. Never yield the source path."""
     db = Path(db).absolute()
     if db.name != "master.db" or any(junction(parent) for parent in db.parents):
@@ -291,6 +291,9 @@ def preview_copy(db, factory, running, *, identity=preview_identity, report=None
             verify_source(db, before, runtime, running, identity)
             if manifest is not None and media_manifest(db.parent, refs, audio) != manifest:
                 raise DiagnosticFailure("preview_media_changed", "Audio ou analyses modifiés pendant la simulation")
+            if evidence is not None:
+                evidence.update(before=before, after=after, runtime=runtime, devices=devices,
+                                refs=refs, audio=audio, media=manifest)
             yield copy, {key: nodes[key][0] for key in nodes if key in extra}
         finally:
             unchanged = not running() and require_clean(db.parent) == before

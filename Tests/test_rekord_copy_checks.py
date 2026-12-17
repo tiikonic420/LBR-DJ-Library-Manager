@@ -1325,7 +1325,7 @@ with (
         self.assertFalse(second["source_verified_unchanged"])
         self.assertNotEqual(first["attempted_at_utc"], second["attempted_at_utc"])
 
-    def active_repair_fixture(self, track_count):
+    def active_repair_fixture(self, track_count, *, analysis_count=8):
         from datetime import datetime, timezone
         from rekord_qualification_seed import write_wav, audio_digest
         from rekord_batch_import import apply_imports
@@ -1357,7 +1357,7 @@ with (
                 conn.exec_driver_sql(
                     "INSERT INTO djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, rb_local_deleted) "
                     "VALUES (?, '7777', ?, ?, 0)", (str(i), track["id"], i))
-                if i <= 8:
+                if i <= analysis_count:
                     ref = f"PIONEER/USBANLZ/P001/{i:08d}/ANLZ0000.DAT"
                     target = self.source.parent / "share" / ref
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1450,6 +1450,147 @@ with (
         report, _ = rehearse(self.source, self.factory, rekordbox.is_running, **kw)
         self.assertEqual(report["code"], "preview_unknown_dependency")
         self.assertEqual(fingerprint(self.source.parent), changed)
+
+    def test_repair_transaction_preserves_exact_divergent_backup_and_restores_xml_only(self):
+        from dataclasses import replace
+        from rekord_recovery import approved_backup, backup_root, inventory
+        from rekord_repair_transaction import apply, prepare, recover
+
+        _, _, tracks, analysis = self.active_repair_fixture(11)
+        before = fingerprint(self.source.parent)
+        media = {p: p.read_bytes() for p in tracks + analysis}
+        root = backup_root()
+        kw = {"factory": self.factory, "running": rekordbox.is_running,
+              "identity": lambda _: ("7.2.19", {})}
+        plan = prepare(self.source, **kw)
+        self.assertEqual(len(plan.nodes), 11)
+        for receipt, confirmed in ((plan, False), (replace(plan, expires=0), True)):
+            with self.assertRaisesRegex(RuntimeError, "Confirmation absente ou aperçu expiré"):
+                apply(self.source, receipt, root=root, confirmed=confirmed, **kw)
+        self.assertEqual(fingerprint(self.source.parent), before)
+        ident = apply(self.source, plan, root=root, confirmed=True, **kw)
+        after = fingerprint(self.source.parent)
+        self.assertEqual(after["master.db"], before["master.db"])
+        self.assertNotEqual(after["masterPlaylists6.xml"], before["masterPlaylists6.xml"])
+        self.assertEqual(fingerprint(root / ident), before)
+        self.assertEqual(inventory(root)[0]["integrity"], "divergent")
+        with self.assertRaisesRegex(RuntimeError, "snapshot divergent"):
+            approved_backup(root, ident, self.source, {"version": "7.2.19"})
+        with self.assertRaisesRegex(RuntimeError, "confirmer"):
+            recover(self.source, ident, root=root, action="rollback", **kw)
+        xml = self.source.with_name("masterPlaylists6.xml")
+        repaired = xml.read_bytes()
+        xml.write_bytes(repaired + b"\n")
+        with self.assertRaisesRegex(RuntimeError, "État inconnu"):
+            recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw)
+        xml.write_bytes(repaired)
+        self.assertEqual(recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw),
+                         "divergent")
+        self.assertEqual(fingerprint(self.source.parent), before)
+        self.assertEqual({p: p.read_bytes() for p in media}, media)
+
+    def test_repair_transaction_real_process_stops_at_replace_boundaries(self):
+        import json
+        import subprocess
+        from dataclasses import asdict
+        from rekord_recovery import backup_root, unresolved
+        from rekord_repair_transaction import apply, prepare, recover
+
+        self.repair_fixture(11)
+        before = fingerprint(self.source.parent)
+        root = backup_root()
+        kw = {"factory": self.factory, "running": rekordbox.is_running,
+              "identity": lambda _: ("7.2.19", {})}
+        child = self.root / "repair_worker.py"
+        child.write_text(
+            "import json, os, sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'Sources_application')!r})\n"
+            "from pathlib import Path\n"
+            "from rbsync.rekordbox import Library\n"
+            "from rbsync_entry import install_windows_close_fix\n"
+            "from rekord_repair_transaction import RepairPlan, apply, recover\n"
+            "install_windows_close_fix()\n"
+            "data = json.load(sys.stdin)\n"
+            "def checkpoint(step):\n"
+            "    if step == data['stop']: os._exit(79)\n"
+            "kw = dict(root=Path(data['root']), factory=lambda path: Library(path, unlock=False), "
+            "running=lambda: False, identity=lambda _: ('7.2.19', {}), confirmed=True, checkpoint=checkpoint)\n"
+            "db = Path(data['db'])\n"
+            "if data['stop'].startswith('apply_'):\n"
+            "    receipt = data['plan']\n"
+            "    receipt['nodes'] = tuple(tuple(row) for row in receipt['nodes'])\n"
+            "    apply(db, RepairPlan(**receipt), **kw)\n"
+            "else:\n"
+            "    recover(db, data['id'], action='rollback', **kw)\n",
+            encoding="utf-8",
+        )
+        for operation in ("apply", "rollback"):
+            for boundary in ("before_replace", "after_replace"):
+                with self.subTest(operation=operation, boundary=boundary):
+                    plan = prepare(self.source, **kw)
+                    data = {"plan": asdict(plan), "root": str(root), "db": str(self.source),
+                            "stop": operation + "_" + boundary}
+                    if operation == "rollback":
+                        data["id"] = apply(self.source, plan, root=root, confirmed=True, **kw)
+                    proc = subprocess.run([sys.executable, str(child)], input=json.dumps(data),
+                                          capture_output=True, text=True, timeout=60)
+                    self.assertEqual(proc.returncode, 79, proc.stderr)
+                    rows = unresolved(root)
+                    self.assertEqual(len(rows), 1)
+                    ident, kind, event = rows[0]
+                    self.assertEqual((kind, event["direction"]), ("repair", operation))
+                    if operation == "apply" and boundary == "after_replace":
+                        self.assertEqual(recover(self.source, ident, root=root, action="resume", confirmed=True, **kw),
+                                         "repaired")
+                    self.assertEqual(recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw),
+                                     "divergent")
+                    self.assertEqual(unresolved(root), [])
+                    self.assertEqual(fingerprint(self.source.parent), before)
+
+    def test_repair_transaction_blocks_disk_full_corrupt_snapshot_and_rollback_after_import(self):
+        from collections import namedtuple
+        from rekord_batch_sync import commit_batch, prepare_batch
+        from rekord_qualification_seed import write_wav
+        from rekord_recovery import DIVERGENT, backup_root
+        from rekord_repair_transaction import apply, prepare, recover
+
+        entry, _, tracks, analysis = self.active_repair_fixture(11, analysis_count=10)
+        before = fingerprint(self.source.parent)
+        media = {p: p.read_bytes() for p in tracks + analysis}
+        root = backup_root()
+        kw = {"factory": self.factory, "running": rekordbox.is_running,
+              "identity": lambda _: ("7.2.19", {})}
+        plan = prepare(self.source, **kw)
+        Disk = namedtuple("Disk", "total used free")
+        with patch("rekord_repair_transaction.shutil.disk_usage", return_value=Disk(100, 100, 0)):
+            with self.assertRaisesRegex(RuntimeError, "Espace disque insuffisant"):
+                apply(self.source, plan, root=root, confirmed=True, **kw)
+        self.assertEqual(fingerprint(self.source.parent), before)
+        ident = apply(self.source, plan, root=root, confirmed=True, **kw)
+        repaired = fingerprint(self.source.parent)
+        manifest = root / ident / DIVERGENT
+        good = manifest.read_bytes()
+        manifest.write_bytes(good + b" ")
+        with self.assertRaisesRegex(RuntimeError, "snapshot divergent non vérifié"):
+            recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw)
+        self.assertEqual(fingerprint(self.source.parent), repaired)
+        manifest.write_bytes(good)
+        self.assertEqual(len(analysis), 20)
+        new_track = self.root / "Additional.wav"
+        write_wav(new_track)
+        m3u = self.root / "additional.m3u8"
+        m3u.write_text(f"#EXTM3U\n{new_track}\n", encoding="utf-8")
+        args = [{"target": "Synthetic / Addition", "m3u": str(m3u)}]
+        import_kw = self.cold_kwargs(entry)
+        preview = prepare_batch(self.source, args, False, destination="auto", **import_kw)
+        self.assertEqual(len(preview["imports"]["tracks"]), 1)
+        self.assertNotIn("qualification-audio", str(preview))
+        commit_batch(self.source, args, False, preview, destination="auto", **import_kw)
+        imported = fingerprint(self.source.parent)
+        with self.assertRaisesRegex(RuntimeError, "État inconnu"):
+            recover(self.source, ident, root=root, action="rollback", confirmed=True, **kw)
+        self.assertEqual(fingerprint(self.source.parent), imported)
+        self.assertEqual({p: p.read_bytes() for p in media}, media)
 
     def test_missing_audio_refuses_import_before_writes(self):
         from rekord_batch_sync import prepare_batch
