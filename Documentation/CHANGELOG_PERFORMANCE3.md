@@ -1,5 +1,69 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0 Beta 3 — Final Polish — 2026-12-17 (branche `feature/claude-performance-final`)
+
+Statut : **Beta**, non stable. Tests automatiques sur données fictives uniquement. La
+validation réelle (Rekordbox, Serato DJ Pro, PC secondaire) reste à faire par le Product
+Owner : voir `VALIDATION_BETA3.md`.
+
+### RekordSync 6 : suppression de playlist ou de dossier (rétablie)
+- Nouveau panneau « 03 / Supprimer une playlist ou un dossier Rekordbox », séparé
+  visuellement de la synchronisation. Les deux options de retrait pendant la
+  synchronisation sont conservées, sous un intitulé qui précise qu'aucune playlist n'est
+  supprimée.
+- **Mode 1 (par défaut)** : seule la playlist ou le dossier est supprimé. Les morceaux
+  restent dans la Collection avec leurs Hot Cues, Beatgrids et analyses ; aucun fichier
+  n'est supprimé.
+- **Mode 2** : suppression, puis retrait de la Collection des seuls morceaux qui ne sont
+  utilisés dans aucune autre playlist.
+  - Ces morceaux sont listés, avec le nombre de cues de chacun.
+  - Une seconde confirmation explique les conséquences sur les Hot Cues et les analyses.
+  - Les morceaux utilisés ailleurs sont conservés, avec les playlists où ils figurent.
+  - Les fichiers restent sur le disque.
+- Dossier : toutes les sous-playlists et tous les sous-dossiers concernés sont affichés
+  avant la confirmation.
+- Protections :
+  - aperçu précis, avec contrôle des références dans toutes les playlists ;
+  - Rekordbox doit être fermé ;
+  - la bibliothèque ne doit pas avoir changé depuis l'aperçu (empreinte) ;
+  - sauvegarde vérifiée « Avant suppression » et journal d'écriture ;
+  - vérification après écriture : intégrité SQLite, playlists supprimées absentes de la
+    base et de `masterPlaylists6.xml`, morceaux conservés présents, cues et analyses des
+    autres morceaux inchangés (empreinte), XML identique hors éléments supprimés ;
+  - restauration depuis « Sauvegardes et restauration ».
+- Sont refusées :
+  - les playlists spéciales et intelligentes ;
+  - les cibles ambiguës (même chemin), les hiérarchies incohérentes ;
+  - les cibles dont le nœud XML manque, ou que le XML et la base ne décrivent pas de la
+    même façon.
+- Moteur : nouveau processus séparé `rekord_delete.py`. `rekord_engine.py` (synchronisation
+  et auto-import validés) est **inchangé**, ce que vérifie un test d'empreinte.
+- Fenêtre de confirmation au Design System LBR. Elle défile si nécessaire : modes et
+  boutons restent accessibles en 1024×600, jusqu'à 200 %.
+
+### Rekordbox → Serato : audit complet des marqueurs (voir `AUDIT_SERATO_BETA3.md`)
+- Transfert répété : un cue ou une boucle **écrit par LBR** puis supprimé dans Rekordbox
+  est retiré de Serato, comme en 2.3. Ce retrait n'a lieu que si Serato contient encore
+  exactement ce que LBR avait écrit ; ce qui a été modifié ou créé dans Serato est
+  conservé. La Beta 2 laissait le cue en place.
+- Un Hot Cue sans couleur dans Rekordbox reçoit la couleur Serato par défaut de son
+  emplacement, au lieu du noir.
+- La version ID3 des MP3 et AIFF est conservée : la v2.3 n'est plus convertie en v2.4.
+- Un fichier dont l'écriture a échoué (par exemple un FLAC jamais analysé par Serato) est
+  reproposé au transfert suivant, au lieu d'être marqué comme transféré.
+- Le bilan indique ce qui a été écrit, remplacé, retiré, conservé ou non transféré.
+- Étude de faisabilité des Beatgrids : faisable à tempo constant, **non implémentée**
+  tant qu'une validation réelle n'a pas eu lieu.
+- Nouveau parcours de validation sur PC secondaire : couleurs, mesure du décalage MP3,
+  transfert répété, ID3 v2.3, restauration.
+
+### Audit général
+- Fonctions historiques de RekordSync v5.0.6 comparées à RekordSync 6 : toutes ont un
+  équivalent. La suppression manquait ; elle est rétablie.
+- Mesure de la mémoire ajoutée au benchmark (working set Windows) : au repos, avec toutes
+  les pages ouvertes, avec une table de 50 000 lignes, puis après sa fermeture.
+- Version : `PERFORMANCE 3.0 Beta 3`, lanceur 3.0.0.3.
+
 ## 3.0 Beta 2 — Full Integration & UI/UX — 2026-12-17 (branche `feature/claude-performance-final`)
 
 Statut : **Beta**, non stable. Tests automatiques sur données fictives ; validation réelle

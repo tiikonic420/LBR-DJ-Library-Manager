@@ -1,4 +1,4 @@
-# LBR Design System — PERFORMANCE 3.0 Beta 2
+# LBR Design System — PERFORMANCE 3.0 Beta 3
 
 Source unique : `Sources_application/lbr_design.py`. Les images et icônes vectorielles
 (boutons arrondis, icônes, cases à cocher) sont dessinées par `design_system.Skin`.
@@ -90,6 +90,12 @@ Toute dimension passe par `px(widget, valeur)`, qui applique le facteur d'échel
 | `ReportWindow` | rapport structuré (arbre paresseux) avec export JSON |
 | `ask_string` | saisie de texte ou de nombre thémée |
 | `StudioDialogs` | confirmations, avertissements, erreurs, succès (icône et couleur selon le rôle) |
+| `DeleteDialog` (RekordSync, Beta 3) | suppression de playlist ou de dossier : icône d'avertissement rouge, résumé, lignes bloquantes en `Danger.TLabel`, choix du mode (sécurisé par défaut), tables étirables dans un corps défilant, bouton d'action `Red.TButton` désactivé si un blocage existe |
+
+Opérations destructives (Beta 3) : l'action irréversible est toujours le bouton rouge
+`Red.TButton` placé en dernier, et le bouton *Annuler* a le focus. Les blocages et les
+risques s'affichent en `Danger.TLabel` (texte rouge sur fond de carte). Le mode le moins
+destructif est sélectionné par défaut.
 
 `fit_window` limite chaque fenêtre à la zone de travail du moniteur de sa fenêtre parente
 (écran secondaire compris) et la centre sur elle.

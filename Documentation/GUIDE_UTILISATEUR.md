@@ -70,6 +70,35 @@ l'échelle détectée.
 
 Ce que RekordSync ne fait jamais : réimporter un morceau déjà présent, modifier Hot Cues, Beatgrids, boucles, analyses ou métadonnées des morceaux existants, supprimer un fichier musical.
 
+**Supprimer une playlist ou un dossier (Beta 3)**
+
+Il s'agit d'une opération séparée de la synchronisation (panneau **03**), qui ne supprime
+jamais de fichier musical.
+
+1. *Actualiser Rekordbox*, puis choisir la playlist ou le dossier dans la liste et cliquer
+   sur *Supprimer…*. Rien n'est écrit à ce stade.
+2. La fenêtre d'aperçu indique l'emplacement, les sous-playlists et sous-dossiers supprimés
+   avec un dossier, et chaque morceau concerné avec son nombre de cues et ce qu'il deviendra.
+3. Choisir le mode :
+   - *Supprimer uniquement la playlist / le dossier* (recommandé, par défaut) : les morceaux
+     restent dans la Collection avec leurs Hot Cues, Beatgrids et analyses ;
+   - *Supprimer et nettoyer la Collection* : les morceaux utilisés dans aucune autre
+     playlist sont aussi retirés de la Collection, après une seconde confirmation. Leurs
+     Hot Cues et analyses ne sont alors plus visibles dans Rekordbox, mais le fichier reste
+     sur le disque. Les morceaux présents dans d'autres playlists sont conservés.
+4. Avant l'écriture, RekordSync :
+   - vérifie que Rekordbox est fermé et que la bibliothèque n'a pas changé depuis
+     l'aperçu ;
+   - crée une sauvegarde vérifiée *Avant suppression* ;
+   - supprime, puis contrôle le résultat dans la base et dans le XML.
+
+   Pour revenir en arrière : *Sauvegardes et restauration* → *Avant suppression* →
+   *Restaurer…*.
+
+Sont refusées : les playlists intelligentes, les playlists spéciales de Rekordbox, les
+cibles ambiguës (deux éléments au même chemin) et les éléments que la base et le XML ne
+décrivent pas de la même façon. Dans ce dernier cas, *Diagnostic et réparation* d'abord.
+
 **Annuler.** Le bouton *Annuler* arrête l'opération au prochain point sûr. Avant l'écriture, rien n'est modifié. Pendant la validation finale, l'opération se termine puis est vérifiée.
 
 **Messages fréquents**
