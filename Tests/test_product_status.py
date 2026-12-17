@@ -192,14 +192,42 @@ class HomePage(unittest.TestCase):
                 app.set_theme(mode)
                 app.update()
                 self.assertTrue(dash.module_rows["RekordSync"].winfo_exists())
+            # Layout: nothing clipped in the card, at the default and at a small window size.
+            for size in ("1400x880", "1100x700"):
+                app.geometry(size)
+                for _ in range(40):
+                    app.update(); time.sleep(.01)
+                for key, badge in dash.module_rows.items():
+                    status = badge.master
+                    row = status.master
+                    head, _, detail = row.winfo_children()
+                    card = row.master
+                    right = card.winfo_rootx() + card.winfo_width()
+                    for line in (head, status):
+                        for w in line.winfo_children():
+                            self.assertLessEqual(w.winfo_rootx() + w.winfo_width(), right, (size, key, "dépasse"))
+                            self.assertGreaterEqual(w.winfo_width(), w.winfo_reqwidth(), (size, key, "coupé", w.cget("text")))
+                    self.assertLessEqual(detail.winfo_rootx() + detail.winfo_reqwidth(), right, (size, key, "détail coupé"))
+            app.geometry("1400x880")
             # Official name in the module header and the sidebar caption; discreet engine mention.
             app.show_page("RekordSync")
             app.update()
             self.assertEqual(app.heading.cget("text"), "LBR RekordSync")
             self.assertIn("LBR Adaptive Engine", app.subtitle.cget("text"))
-            self.assertIn(PS.REKORDSYNC_FULL, "\n".join(str(w.cget("text")) for w in app.side.winfo_children()
-                                                         for w in [w] + list(w.winfo_children())
-                                                         if "text" in w.keys()))
+            captions = []
+            def collect(widget):
+                for child in widget.winfo_children():
+                    if "text" in child.keys() and "Adaptive Engine" in str(child.cget("text")):
+                        captions.append(child)
+                    collect(child)
+            collect(app.side)
+            self.assertTrue(captions, "légende du moteur absente de la barre latérale")
+            caption = captions[0]
+            self.assertIn("LBR RekordSync 6.0", str(caption.cget("text")))
+            self.assertIn("GPL-3.0", str(caption.cget("text")))
+            app.update_idletasks()
+            # Fully visible: the caption needs no more width than the sidebar gives it.
+            self.assertLessEqual(caption.winfo_reqwidth(), caption.winfo_width() + 1)
             # Diagnostic report: current identity added, historical label kept separately.
             deadline = time.monotonic() + 30     # one task at a time: wait for the RekordSync status read
             while time.monotonic() < deadline and (app.hub.busy or app.hub.deferred):

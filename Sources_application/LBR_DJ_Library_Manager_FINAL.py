@@ -95,7 +95,7 @@ class LBRManager(core.LBRManager):
         foot=ttk.Frame(self.side,style='Sidebar.TFrame');foot.pack(side='bottom',fill='x')
         self.side_task=tk.StringVar(self,value='● Prêt')
         ttk.Label(foot,textvariable=self.side_task,style='SideVersion.TLabel').pack(anchor='w')
-        ttk.Label(foot,text=__import__('product_status').REKORDSYNC_FULL+' · GPL-3.0',style='NavCaption.TLabel').pack(anchor='w',pady=(P(4),0))
+        ttk.Label(foot,text=__import__('product_status').REKORDSYNC_NAME+' '+__import__('product_status').REKORDSYNC_VERSION+'\n'+__import__('product_status').REKORDSYNC_ENGINE+' · GPL-3.0',style='NavCaption.TLabel',justify='left').pack(anchor='w',pady=(P(4),0))
         self.main=ttk.Frame(self,style='App.TFrame');self.main.pack(side='left',fill='both',expand=True)
         self.header=ttk.Frame(self.main,style='App.TFrame',padding=(P(22),P(16),P(22),P(10)));self.header.pack(fill='x')
         self.header.columnconfigure(1,weight=1)

@@ -184,9 +184,13 @@ class Dashboard(ttk.Frame):
             head.pack(fill="x")
             ttk.Label(head, text=info["name"], style="Body.TLabel").pack(side="left")
             ttk.Label(head, text=f"{info['version']} · {info['engine']}", style="Small.TLabel").pack(side="left", padx=D.px(self, 6))
-            self.module_rows[info["key"]] = D.badge(head, info["status"], info["status_kind"], side="right")
+            # Status on its own line: long statuses never get clipped on narrow windows.
+            status = ttk.Frame(row, style="Card.TFrame")
+            status.pack(fill="x", pady=(D.px(self, 2), 0))
+            ttk.Label(status, text="Statut :", style="Small.TLabel").pack(side="left", padx=(0, D.px(self, 6)))
+            self.module_rows[info["key"]] = D.badge(status, info["status"], info["status_kind"], side="left")
             detail = D.wrap_label(ttk.Label(row, text=f"Validation : {info['validation']}\nCompatibilité : {info['compatibility']}",
-                                            style="Small.TLabel", justify="left"))
+                                            style="Small.TLabel", justify="left"), margin=D.px(self, 12))
             detail.pack(anchor="w", fill="x")
             self.module_status[info["key"]] = info
         D.notice(self, "WAV et marqueurs Serato", "Les WAV fonctionnent dans les crates Serato. "
@@ -344,7 +348,7 @@ class Dashboard(ttk.Frame):
             self.kpis["compat"].set("Compatible", f"Testé le {D.human_date(compat.get('tested'))} · Rekordbox "
                                                   f"{v.get('rekordbox_installed') or v.get('library_declared') or '?'}")
         else:
-            self.kpis["compat"].set("Non testée", "RekordSync → Tester la compatibilité")
+            self.kpis["compat"].set("Non testée", "LBR RekordSync → Tester la compatibilité")
         for child in self.ops_host.winfo_children():
             child.destroy()
         from spaces import TASK_STATES
