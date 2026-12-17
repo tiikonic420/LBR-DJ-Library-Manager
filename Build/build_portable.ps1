@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$AllowDownloads,
     [switch]$SkipTests,
     [string]$Python313 = ''
@@ -82,20 +82,23 @@ Copy-Item (Join-Path $Root 'LICENSE') (Join-Path $Payload 'LICENSE.txt')
 $RtPython = Join-Path $Runtime 'python.exe'
 & $RtPython -I -c "import sys,tkinter,PIL,mutagen,rbsync,pyrekordbox,sqlcipher3; assert sys.version_info[:2]==(3,13); print('Runtime privé OK', sys.version)"
 if ($LASTEXITCODE -ne 0) { throw 'Runtime copié inutilisable.' }
-$Status = '{}' | & $RtPython -s -X utf8 (Join-Path $App 'rekord_engine.py') status
-if ($LASTEXITCODE -ne 0 -or -not ($Status -match '"ok": true')) { throw "Moteur RekordSync non fonctionnel dans le runtime privé : $Status" }
+# The self-checks never look at the real Rekordbox library: isolated profile and a non-existent DB path.
 $Temp = Join-Path $Work 'selfcheck-profile'
 New-Item -ItemType Directory -Force -Path $Temp | Out-Null
-$OldLocal = $env:LOCALAPPDATA; $OldRoaming = $env:APPDATA
+$OldLocal = $env:LOCALAPPDATA; $OldRoaming = $env:APPDATA; $OldHome = $env:LBR_RS_HOME; $OldBackups = $env:LBR_RS_BACKUPS
 try {
     $env:LOCALAPPDATA = $Temp; $env:APPDATA = $Temp
+    $env:LBR_RS_HOME = Join-Path $Temp 'rs-home'; $env:LBR_RS_BACKUPS = Join-Path $Temp 'rs-backups'
+    $Request = (@{ db = (Join-Path $Temp 'absent\master.db') } | ConvertTo-Json -Compress)
+    $Status = $Request | & $RtPython -s -X utf8 (Join-Path $App 'rekord_engine.py') status
+    if ($LASTEXITCODE -ne 0 -or -not (($Status -join "`n") -match '"ok": true')) { throw "Moteur RekordSync non fonctionnel dans le runtime privé : $Status" }
     $Proc = Start-Process -FilePath (Join-Path $Runtime 'pythonw.exe') -ArgumentList @('-I', '-B', "`"$(Join-Path $App 'start.pyw')`"", '--self-check') -WorkingDirectory $App -PassThru -Wait
     if ($Proc.ExitCode -ne 0) { throw "Auto-test de démarrage de l'interface échoué (code $($Proc.ExitCode))." }
-} finally { $env:LOCALAPPDATA = $OldLocal; $env:APPDATA = $OldRoaming }
+} finally { $env:LOCALAPPDATA = $OldLocal; $env:APPDATA = $OldRoaming; $env:LBR_RS_HOME = $OldHome; $env:LBR_RS_BACKUPS = $OldBackups }
 
 $Freeze = & $Python -m pip freeze --all
 $Freeze | Set-Content -Encoding utf8 (Join-Path $Payload 'DEPENDANCES_INSTALLEES.txt')
-$Commit = (& git -C $Root rev-parse HEAD 2>$null)
+$Commit = try { (& git -C $Root rev-parse HEAD) } catch { "" }
 @{
     version = $Version; runtime = 'Python ' + (& $Python -c 'import platform;print(platform.python_version())').Trim()
     rbsync = '0.2.0'; pyrekordbox = '0.4.4'; sqlalchemy = '2.0.44'; sqlcipher3_wheels = '0.5.7'
@@ -112,7 +115,8 @@ Copy-Item (Join-Path $Work "$Slug.files.sha256") (Join-Path $Payload 'SHA256_FIC
 
 $Zip = Join-Path $Distribution "$Slug.zip"
 if (Test-Path $Zip) { Remove-Item $Zip }
-Compress-Archive -Path $Payload -DestinationPath $Zip -CompressionLevel Optimal
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($Payload, $Zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 $ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 "$ZipHash  $Slug.zip" | Set-Content -Encoding ascii "$Zip.sha256"
 Write-Host "Archive : $Zip"

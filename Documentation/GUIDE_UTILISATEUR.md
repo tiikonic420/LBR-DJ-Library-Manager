@@ -1,5 +1,45 @@
 # Guide des nouvelles fonctions
 
+## PERFORMANCE 3.0 — RekordSync 6
+
+> Version Beta : à essayer sur le PC de test, avec une sauvegarde native Rekordbox, avant tout usage sur la bibliothèque professionnelle.
+
+**Avant de commencer.** Fermer Rekordbox. RekordSync refuse d'écrire tant qu'il est ouvert.
+
+**Synchroniser des dossiers vers Rekordbox**
+
+1. **01 / SOURCE ET DESTINATION** — *Parcourir…* pour choisir le dossier source. Chaque sous-dossier devient une playlist (morceaux triés par nom, sous-dossiers inclus). Choisir le type de destination :
+   - *Dossier Rekordbox* : chemin du dossier, par exemple `Clubs / 2026` (créé s'il n'existe pas) ;
+   - *Racine Rekordbox* : les playlists sont placées à la racine ;
+   - *Playlist existante* : un seul dossier source vers une playlist déjà présente.
+2. Options :
+   - *Retirer des playlists les morceaux absents du dossier source* : sinon ils sont conservés en fin de playlist ;
+   - *Retirer aussi de la Collection…* : décochée par défaut, jamais mémorisée, confirmation séparée avec la liste des titres. Le fichier audio n'est jamais supprimé du disque.
+3. **Analyser** : rien n'est écrit. La liste **02 / PLAYLISTS** indique pour chaque playlist l'état (*À créer*, *À mettre à jour*, *À jour*, *Bloquée*), les morceaux à ajouter, retirer ou réordonner et les morceaux à importer dans la Collection. Cocher ou décocher les playlists à traiter ; *Voir les détails* explique un blocage ou un avertissement.
+4. **Synchroniser** : confirmation, puis vérification que la bibliothèque et le dossier source n'ont pas changé depuis l'analyse, sauvegarde vérifiée, écriture unique, vérification finale. Le résultat de chaque playlist s'affiche (*OK — synchronisée*). En cas de refus « la bibliothèque a changé depuis l'aperçu », relancer **Analyser**.
+
+Ce que RekordSync ne fait jamais : réimporter un morceau déjà présent, modifier Hot Cues, Beatgrids, boucles, analyses ou métadonnées des morceaux existants, supprimer un fichier musical.
+
+**Annuler.** Le bouton *Annuler* arrête l'opération au prochain point sûr. Avant l'écriture, rien n'est modifié. Pendant la validation finale, l'opération se termine puis est vérifiée.
+
+**Messages fréquents**
+
+- *Rekordbox est ouvert* : le fermer complètement puis recommencer.
+- *Nœuds XML orphelins* : information. Ils ne bloquent pas la synchronisation ; *Diagnostic et réparation* permet de les nettoyer si on le souhaite.
+- *Playlist présente dans la base mais absente du XML* : seule cette cible est bloquée. *Diagnostic et réparation* propose une réparation avec aperçu.
+- *Version installée différente de la version déclarée* (ex. 7.3.0 installée, 7.2.19 dans le XML) : simple note. Rekordbox met à jour cette mention lui-même ; c'est le schéma réel de la base qui est contrôlé.
+- *Doublons dans la Collection* : avertissement. La copie ayant le plus de Hot Cues est utilisée.
+
+**Diagnostic et réparation.** Liste les constats avec une action conseillée. La Smart Library Repair n'est proposée que si une cible est réellement bloquée ; elle montre un aperçu, demande une confirmation, crée une sauvegarde *divergente* puis modifie uniquement `masterPlaylists6.xml`.
+
+**Sauvegardes et restauration.** Une sauvegarde vérifiée est créée avant chaque synchronisation (15 conservées). *Créer une sauvegarde* en ajoute une manuellement, *Vérifier (SHA-256)* contrôle son intégrité, *Restaurer…* remet la bibliothèque dans cet état (Rekordbox fermé ; l'état actuel est d'abord sauvegardé). Les sauvegardes marquées *divergentes* (avant réparation, avant restauration) demandent une seconde confirmation.
+
+**Après une coupure** (plantage, coupure de courant). Au démarrage, RekordSync lit son journal. Si rien n'avait été écrit, il le classe automatiquement. Sinon une fenêtre propose de vérifier et accepter l'état actuel, ou de restaurer la sauvegarde prise juste avant l'opération.
+
+**Tester la compatibilité.** Effectue une synchronisation complète sur une *copie* temporaire de la bibliothèque. Utile après une mise à jour majeure de Rekordbox ; la bibliothèque réelle n'est pas modifiée.
+
+**Dossier des M3U8.** Une M3U8 par playlist source est écrite, utile pour Serato ou d'autres logiciels.
+
 ## V4.1 — sécurité
 
 Le bouton Bibliothèque et sécurité donne accès aux sauvegardes, aux tâches et au diagnostic. Les points d'écriture des moteurs sont entourés de protections communes ; leurs encodeurs musicaux restent ceux de la version de référence.
