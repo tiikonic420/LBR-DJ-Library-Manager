@@ -1,4 +1,4 @@
-# Rapport PERFORMANCE 3.0 — audit, tests, mesures (Beta 1 puis Beta 2)
+# Rapport PERFORMANCE 3.0 Beta 1 — audit, tests, mesures
 
 Branche : `feature/claude-performance-final` (issue de `feature/alpha3-recovery-engine`, 168f442). `main` non modifiée, aucune fusion.
 Date : 2026-12-17. Statut : **Beta — non déclarée stable.**
@@ -72,24 +72,3 @@ L'import en masse a été optimisé (unicité contrôlée en mémoire au lieu d'
 5. Coupure volontaire (fermeture forcée) pendant une synchronisation sur la bibliothèque de test, puis parcours de récupération.
 
 Ces tests synthétiques ne valent pas validation sur une bibliothèque réelle.
-
-## 6. Beta 2 — correctif Hot Cues (moteur 6.1)
-
-Essais réels de la Beta 1 par le Product Owner : toutes les fonctions testées ont été validées (synchronisation des playlists existantes, création automatique, import automatique, synchronisation multiple, sauvegarde et restauration, reconstruction d'une bibliothèque vide), **sauf la conservation des Hot Cues (échec bloquant)**.
-
-Cause : voir ANALYSE_HOT_CUES_BETA2.md. Quatre défauts ont été reproduits sur des bibliothèques fictives avec des morceaux préparés :
-1. choix de la copie vierge entre deux doublons, quand les cues sont stockés dans `contentCue` ;
-2. réimport d'un même fichier atteint par un autre chemin ;
-3. retrait d'un morceau préparé de la Collection ;
-4. échec de la reconstruction lorsqu'une entrée supprimée du même fichier subsiste.
-
-Une synchronisation normale (chemin identique) conservait déjà toutes les préparations : ce test passe aussi sur la Beta 1.
-
-| Mesure 50 000 / 400 | Beta 1 | Beta 2 |
-|---|---|---|
-| Analyse sans changement | 1,15 s | 1,25 s |
-| Analyse avec 5 % de nouveaux morceaux | 1,07 s | 1,27 s |
-| Synchronisation des 5 % (avec contrôle des préparations) | 5,29 s | 6,05 s |
-| Reconstruction complète | 30,1 s | 28,8 s |
-
-Qualification : 20 suites (ajout de `rekordsync_hotcues`, 10 tests) ; test de bout en bout de l'interface étendu au rapport Hot Cues et à l'impact d'une restauration.

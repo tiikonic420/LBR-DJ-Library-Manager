@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-ENGINE_VERSION = "6.1.0"
+ENGINE_VERSION = "6.0.0"
 PREVIEW_FORMAT = 3
 PREVIEW_TTL = 3600  # seconds; the fingerprint check is the real guard
 PLAYLIST, FOLDER, SMART = 0, 1, 4
@@ -403,22 +403,7 @@ class Track:
     path: str
     title: str = ""
     artist: str = ""
-    cues: int = 0            # preparation score used to choose between duplicates
-    uuid: str = ""
-    hot: int = 0             # djmdCue hot cues (Kind > 0)
-    memory: int = 0          # djmdCue memory cues (Kind == 0)
-    loops: int = 0           # djmdCue rows with a loop out point
-    content_cues: int = 0    # contentCue.rb_cue_count (Rekordbox 6.6+/7 cue store)
-    bank: int = 0            # djmdSongHotCueBanklist references
-    analysis: str = ""       # AnalysisDataPath (ANLZ: beatgrid, waveform, cues)
-
-    @property
-    def prepared(self) -> bool:
-        """Hot cues, memory cues, loops or hot cue bank entries exist for this track."""
-        return bool(self.hot or self.memory or self.loops or self.content_cues or self.bank)
-
-    def preparation(self) -> tuple:
-        return (self.uuid, self.hot, self.memory, self.loops, self.content_cues, self.bank, self.analysis)
+    cues: int = 0
 
 
 @dataclass
@@ -439,11 +424,6 @@ class LibraryState:
     children: Dict[str, List[str]]
     songs: Dict[str, List[Tuple[str, str, int]]]
     all_playlist_ids: set
-    by_name: Dict[str, List[Track]] = field(default_factory=dict)   # file name (casefold) -> tracks
-    alias: Dict[str, str] = field(default_factory=dict)             # source key -> Collection key (same file)
-
-    def resolve(self, key: str) -> str:
-        return self.alias.get(key, key)
 
     def path_of(self, pid: str) -> str:
         parts, guard, node = [], 0, self.playlists.get(pid)
@@ -459,29 +439,21 @@ def load_state(db) -> LibraryState:
     from pyrekordbox.db6 import tables as T
     from sqlalchemy import func
 
-    prep = preparation_counts(db)
-    rows = (db.query(T.DjmdContent.ID, T.DjmdContent.FolderPath, T.DjmdContent.Title, T.DjmdArtist.Name,
-                     T.DjmdContent.UUID, T.DjmdContent.AnalysisDataPath)
+    cues = dict(db.query(T.DjmdCue.ContentID, func.count(T.DjmdCue.ID))
+                .filter(_live(T.DjmdCue.rb_local_deleted)).group_by(T.DjmdCue.ContentID).all())
+    rows = (db.query(T.DjmdContent.ID, T.DjmdContent.FolderPath, T.DjmdContent.Title, T.DjmdArtist.Name)
             .outerjoin(T.DjmdArtist, T.DjmdArtist.ID == T.DjmdContent.ArtistID)
             .filter(_live(T.DjmdContent.rb_local_deleted)).all())
-    tracks = {}
-    for i, fp, title, artist, uid, anlz in rows:
-        cid = str(i)
-        hot, memory, loops, content_cues, bank = (prep.get(cid) or (0, 0, 0, 0, 0))
-        tracks[cid] = Track(cid, fp or "", title or "", artist or "",
-                            max(hot + memory, content_cues) + bank, str(uid or ""), hot, memory, loops,
-                            content_cues, bank, str(anlz or ""))
+    tracks = {str(i): Track(str(i), fp or "", title or "", artist or "", int(cues.get(i, 0)))
+              for i, fp, title, artist in rows}
     from rbsync.paths import is_absolute_any
-    index, groups, by_name = {}, {}, {}
+    index, groups = {}, {}
     for track in tracks.values():
         if not track.path or not is_absolute_any(track.path):
             continue
         key = path_key(track.path)
         groups.setdefault(key, []).append(track)
-        by_name.setdefault(key.rsplit("/", 1)[-1], []).append(track)
-        # Between duplicates, use the most prepared copy (cues in djmdCue OR contentCue, hot cue
-        # banks), then an analysed one. Rekordbox 7 may keep cues only in contentCue.
-        if key not in index or (track.cues, bool(track.analysis)) > (index[key].cues, bool(index[key].analysis)):
+        if key not in index or track.cues > index[key].cues:
             index[key] = track
     duplicates = {k: v for k, v in groups.items() if len(v) > 1}
 
@@ -508,84 +480,7 @@ def load_state(db) -> LibraryState:
             songs.setdefault(pid, []).append((str(sid), str(cid), int(no or 0)))
     for rows_ in songs.values():
         rows_.sort(key=lambda r: r[2])
-    return LibraryState(tracks, index, duplicates, playlists, children, songs, all_ids, by_name)
-
-
-def _table_exists(db, name: str) -> bool:
-    from sqlalchemy import text
-    with db.engine.connect() as conn:
-        return bool(conn.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:n"),
-                                 {"n": name}).first())
-
-
-def preparation_counts(db) -> Dict[str, Tuple[int, int, int, int, int]]:
-    """Per ContentID: (hot cues, memory cues, loops, contentCue count, hot cue bank refs).
-    Only live rows are counted. Read with grouped queries (fast on 50k+ tracks)."""
-    from pyrekordbox.db6 import tables as T
-    from sqlalchemy import func, case
-    out: Dict[str, List[int]] = {}
-
-    def slot(cid):
-        return out.setdefault(str(cid), [0, 0, 0, 0, 0])
-    is_loop = case(((T.DjmdCue.OutMsec > 0) & (T.DjmdCue.OutMsec > T.DjmdCue.InMsec), 1), else_=0)
-    for cid, hot, memory, loops in (db.query(
-            T.DjmdCue.ContentID,
-            func.sum(case((T.DjmdCue.Kind > 0, 1), else_=0)),
-            func.sum(case((func.coalesce(T.DjmdCue.Kind, 0) == 0, 1), else_=0)),
-            func.sum(is_loop))
-            .filter(_live(T.DjmdCue.rb_local_deleted)).group_by(T.DjmdCue.ContentID).all()):
-        s = slot(cid)
-        s[0], s[1], s[2] = int(hot or 0), int(memory or 0), int(loops or 0)
-    if _table_exists(db, "contentCue"):
-        for cid, count, rows in (db.query(T.ContentCue.ContentID, func.sum(T.ContentCue.rb_cue_count),
-                                          func.count(T.ContentCue.ID))
-                                 .filter(_live(T.ContentCue.rb_local_deleted)).group_by(T.ContentCue.ContentID).all()):
-            slot(cid)[3] = int(count or 0) or (int(rows or 0) if count is None else 0)
-    if _table_exists(db, "djmdSongHotCueBanklist"):
-        for cid, count in (db.query(T.DjmdSongHotCueBanklist.ContentID, func.count(T.DjmdSongHotCueBanklist.ID))
-                           .filter(_live(T.DjmdSongHotCueBanklist.rb_local_deleted))
-                           .group_by(T.DjmdSongHotCueBanklist.ContentID).all()):
-            slot(cid)[4] = int(count or 0)
-    return {k: tuple(v) for k, v in out.items()}
-
-
-def link_physical_aliases(state: LibraryState, sources) -> List[dict]:
-    """Recognise a source file that is already in the Collection under another spelling of its
-    path (junction, subst/mapped drive, UNC, 8.3 name…): same physical file -> reuse it, never
-    re-import it. Returns the source files that are only *copies* of prepared Collection tracks
-    (same name and size, different file): importing them gives tracks without Hot Cues."""
-    copies, seen = [], set()
-    for src in sources:
-        for path in src.paths:
-            key = path_key(path)
-            if key in state.index or key in state.alias or key in seen:
-                continue
-            seen.add(key)
-            candidates = state.by_name.get(key.rsplit("/", 1)[-1], [])
-            if not candidates:
-                continue
-            try:
-                size = os.path.getsize(path)
-            except OSError:
-                continue
-            same, prepared_copy = None, None
-            for track in sorted(candidates, key=lambda t: (-t.cues, t.id)):
-                try:
-                    if os.path.samefile(path, track.path):
-                        same = track
-                        break
-                    if track.prepared and prepared_copy is None and os.path.getsize(track.path) == size:
-                        prepared_copy = track
-                except OSError:
-                    continue
-            if same is not None:
-                state.alias[key] = path_key(same.path)
-            elif prepared_copy is not None:
-                copies.append({"source": path, "existing": prepared_copy.path, "id": prepared_copy.id,
-                               "title": prepared_copy.title, "artist": prepared_copy.artist,
-                               "hot": prepared_copy.hot, "memory": prepared_copy.memory,
-                               "loops": prepared_copy.loops})
-    return copies
+    return LibraryState(tracks, index, duplicates, playlists, children, songs, all_ids)
 
 
 def quick_check(db) -> str:
@@ -861,7 +756,7 @@ def plan_playlist(state: LibraryState, source: SourcePlaylist, playlist_id: Opti
     desired_paths: Dict[str, str] = {}
     desired: List[str] = []
     for path in source.paths:
-        key = state.resolve(path_key(path))  # same physical file already in the Collection
+        key = path_key(path)
         if key not in desired_paths:
             desired_paths[key] = path
             desired.append(key)
@@ -906,7 +801,6 @@ class SyncPlan:
     imports: Dict[str, str]            # key -> path
     warnings: List[str]
     blocking: List[str]
-    prepared_copies: List[dict] = field(default_factory=list)
 
     def digest(self) -> str:
         return canonical_digest({
@@ -1077,10 +971,7 @@ class ContentImporter:
         self.db, self.T = db, T
         self.content_ids = {str(i) for (i,) in db.query(T.DjmdContent.ID).all()}
         self.file_ids = {str(i) for (i,) in db.query(T.DjmdContent.rb_file_id).all() if i is not None}
-        # Only LIVE rows: Rekordbox keeps soft-deleted rows (rb_local_deleted=1) for Cloud Sync; a
-        # file whose only entry is soft-deleted is re-imported as a new entry (rebuild case).
-        self.paths = {path_key(str(p)) for (p,) in db.query(T.DjmdContent.FolderPath)
-                      .filter(_live(T.DjmdContent.rb_local_deleted)).all() if p}
+        self.paths = {str(p) for (p,) in db.query(T.DjmdContent.FolderPath).all() if p}
         self.catalog = {}
         for kind, table in (("artist", T.DjmdArtist), ("album", T.DjmdAlbum), ("genre", T.DjmdGenre)):
             ids, names = set(), {}
@@ -1129,7 +1020,7 @@ class ContentImporter:
     def add(self, path: str, **fields) -> str:
         from pyrekordbox.db6.tables import FileType
         source = Path(path)
-        if path_key(str(source)) in self.paths:
+        if str(source) in self.paths:
             raise EngineError("import_failed", "Morceau déjà présent dans la Collection : " + path)
         try:
             file_type = getattr(FileType, source.suffix.lstrip(".").upper())
@@ -1145,7 +1036,7 @@ class ContentImporter:
             MasterDBID=self.master_db_id, MasterSongID=content_id, StockDate=today, rb_file_id=file_id,
             **fields)
         self.db.add(content)
-        self.paths.add(path_key(str(source)))
+        self.paths.add(str(source))
         return content
 
 
@@ -1467,16 +1358,7 @@ def _analyse(request: dict, reporter: Reporter, *, for_apply: bool = False):
                  "destination": request.get("destination") or {"kind": "folder", "path": ""},
                  "options": {"remove_from_playlists": bool((request.get("options") or {}).get("remove_from_playlists")),
                              "remove_from_collection": bool((request.get("options") or {}).get("remove_from_collection"))}}
-    copies = link_physical_aliases(state, sources)
     plan = build_plan(state, sources, canonical, cons)
-    plan.prepared_copies = [c for c in copies if path_key(c["source"]) in plan.imports]
-    if plan.prepared_copies:
-        plan.warnings.append(f"{len(plan.prepared_copies)} fichier(s) source sont des COPIES de morceaux déjà préparés "
-                             "(Hot Cues, boucles) situés ailleurs dans la Collection : ils seront importés comme "
-                             "nouveaux morceaux, SANS ces préparations. Voir les détails avant de synchroniser.")
-    if state.alias:
-        plan.warnings.append(f"{len(state.alias)} fichier(s) source reconnus comme morceaux déjà présents dans la "
-                             "Collection sous un autre chemin (même fichier physique) : aucun réimport.")
     if not compat["write_allowed"]:
         plan.blocking.extend(compat["blocking"])
     source_digest = canonical_digest([[s.name, s.paths] for s in sources])
@@ -1484,17 +1366,7 @@ def _analyse(request: dict, reporter: Reporter, *, for_apply: bool = False):
 
 
 def collection_removal_candidates(state: LibraryState, plan: SyncPlan) -> List[str]:
-    """Content IDs removed from synced playlists that no other live playlist still uses.
-    Prepared tracks (Hot Cues, memory cues, loops, hot cue banks) are never candidates:
-    removing them would make their preparation unreachable (see prepared_removal_kept)."""
-    return [cid for cid in _unused_after_sync(state, plan) if not state.tracks[cid].prepared]
-
-
-def prepared_removal_kept(state: LibraryState, plan: SyncPlan) -> List[str]:
-    return [cid for cid in _unused_after_sync(state, plan) if state.tracks[cid].prepared]
-
-
-def _unused_after_sync(state: LibraryState, plan: SyncPlan) -> List[str]:
+    """Content IDs removed from synced playlists that no other live playlist still uses."""
     removed_cids = set()
     for p in plan.playlists:
         if p.blocked or not p.playlist_id:
@@ -1535,13 +1407,6 @@ def op_analyse(request: dict, reporter: Reporter = SILENT) -> dict:
         "structure": plan.structure, "imports": sorted(plan.imports.values(), key=str.casefold),
         "collection_removals": [{"id": c, "title": state.tracks[c].title, "artist": state.tracks[c].artist,
                                  "path": state.tracks[c].path} for c in removal],
-        "collection_kept_prepared": ([{"id": c, "title": state.tracks[c].title, "artist": state.tracks[c].artist,
-                                       "path": state.tracks[c].path, "hot": state.tracks[c].hot,
-                                       "memory": state.tracks[c].memory, "loops": state.tracks[c].loops}
-                                      for c in prepared_removal_kept(state, plan)]
-                                     if plan.request["options"]["remove_from_collection"] else []),
-        "prepared_copies": plan.prepared_copies[:500],
-        "aliases": len(state.alias),
         "warnings": plan.warnings + compat["notes"], "blocking": plan.blocking,
         "consistency": {k: (len(v) if isinstance(v, list) else v) for k, v in cons.items()},
         "versions": compat["versions"], "m3u8": m3u,
@@ -1764,10 +1629,6 @@ def op_apply(request: dict, reporter: Reporter = SILENT) -> dict:
             excluded_base["djmdPlaylist"].add(pid)
         excluded_base["djmdContent"] |= set(removal)
         protected_before = protected_digest(db, excluded=excluded_base)
-        # Explicit, human-readable preparation check (complements the table digest).
-        removed_ids = set(removal)
-        prep_before = {cid: t.preparation() for cid, t in state_live.tracks.items() if cid not in removed_ids}
-        anlz_before = anlz_snapshot(db_path.parent, _tracks_in_scope(state_live, plan))
         result = _apply_plan(db, state_live, plan, removal, xml_ids, reporter)
         if is_running():
             raise EngineError("rekordbox_running", "Rekordbox a été ouvert avant l'écriture. Rien n'a été écrit.")
@@ -1797,8 +1658,7 @@ def op_apply(request: dict, reporter: Reporter = SILENT) -> dict:
 
     reporter.phase("verify", "Vérification du résultat et des données protégées…")
     try:
-        verification = verify_after(db_path, plan, result, excluded_base, protected_before,
-                                    prep_before, anlz_before)
+        verification = verify_after(db_path, plan, result, excluded_base, protected_before)
     except Exception as exc:
         verification = {"ok": False, "problems": ["Vérification impossible : " + str(exc)]}
     if not verification["ok"]:
@@ -1829,70 +1689,12 @@ def op_apply(request: dict, reporter: Reporter = SILENT) -> dict:
     return summary
 
 
-def _tracks_in_scope(state: LibraryState, plan: SyncPlan) -> List[Track]:
-    """Tracks referenced by the synced playlists (existing rows and tracks to add)."""
-    cids = set()
-    for p in plan.playlists:
-        if p.blocked:
-            continue
-        cids |= {cid for _sid, cid, _no in state.songs.get(p.playlist_id or "", [])}
-        cids |= {state.index[k].id for k in p.add_keys if k in state.index}
-    return [state.tracks[c] for c in sorted(cids) if c in state.tracks]
-
-
-def anlz_files(db_dir: Path, analysis_path: str) -> List[Path]:
-    """ANLZ files (.DAT/.EXT/.2EX…) of one track, below <library>/share."""
-    if not analysis_path:
-        return []
-    relative = analysis_path.replace("\\", "/").lstrip("/")
-    if ".." in relative.split("/") or ":" in relative:
-        return []
-    target = db_dir / "share" / Path(*relative.split("/"))
-    folder = target.parent
-    try:
-        return sorted(f for f in folder.iterdir() if f.is_file() and f.stem.casefold() == target.stem.casefold())
-    except OSError:
-        return []
-
-
-def anlz_snapshot(db_dir: Path, tracks: Iterable[Track]) -> Dict[str, tuple]:
-    """(size, mtime_ns) of every ANLZ file of the given tracks. The engine never writes ANLZ
-    files; the snapshot proves it (Alpha 3.3 hashed them, a stat is enough to detect a write)."""
-    snap = {}
-    for track in tracks:
-        for file in anlz_files(db_dir, track.analysis):
-            try:
-                st = file.stat()
-                snap[str(file)] = (st.st_size, st.st_mtime_ns)
-            except OSError:
-                snap[str(file)] = None
-    return snap
-
-
 def verify_after(db_path: Path, plan: SyncPlan, result: dict, excluded_base: dict,
-                 protected_before: dict, prep_before: Optional[dict] = None,
-                 anlz_before: Optional[dict] = None) -> dict:
+                 protected_before: dict) -> dict:
     problems = []
     db = open_db(db_path)
     try:
         state = load_state(db)
-        if prep_before is not None:
-            changed = [cid for cid, prep in prep_before.items()
-                       if cid not in state.tracks or state.tracks[cid].preparation() != prep]
-            if changed:
-                names = ", ".join((state.tracks[c].title if c in state.tracks else "ID " + c) for c in changed[:10])
-                problems.append(f"Préparations (Hot Cues, boucles, analyse, identité) modifiées pour "
-                                f"{len(changed)} morceau(x) existant(s) : {names}")
-        if anlz_before is not None:
-            after = {}
-            for name in anlz_before:
-                try:
-                    st = Path(name).stat()
-                    after[name] = (st.st_size, st.st_mtime_ns)
-                except OSError:
-                    after[name] = None
-            if after != anlz_before:
-                problems.append("Fichiers d'analyse ANLZ (grille, cues) modifiés pendant la synchronisation.")
         integrity = quick_check(db)
         if integrity != "ok":
             problems.append("Intégrité SQLite : " + integrity)
@@ -2162,216 +1964,7 @@ def op_repair_apply(request: dict, reporter: Reporter = SILENT) -> dict:
     return {"repaired": True, "removed": len(plan["remove"]), "added": len(plan["add"]), "backup": str(backup)}
 
 
-# --------------------------------------------------------------------------- Hot Cue forensics (read-only)
-
-def preparation_inventory(db) -> Tuple[Dict[str, dict], dict]:
-    """Every Collection row (live and soft-deleted) with its preparation counts, plus the
-    preparation rows whose ContentID no longer exists at all (orphans)."""
-    from pyrekordbox.db6 import tables as T
-    prep = preparation_counts(db)
-    items: Dict[str, dict] = {}
-    for cid, uid, fp, title, deleted, anlz in db.query(
-            T.DjmdContent.ID, T.DjmdContent.UUID, T.DjmdContent.FolderPath, T.DjmdContent.Title,
-            T.DjmdContent.rb_local_deleted, T.DjmdContent.AnalysisDataPath).all():
-        hot, memory, loops, content_cues, bank = prep.get(str(cid), (0, 0, 0, 0, 0))
-        items[str(cid)] = {"id": str(cid), "uuid": str(uid or ""), "path": fp or "",
-                           "key": path_key(fp) if fp else "", "title": title or "", "deleted": bool(deleted),
-                           "hot": hot, "memory": memory, "loops": loops, "content_cues": content_cues, "bank": bank,
-                           "score": max(hot + memory, content_cues) + bank, "analysis": anlz or ""}
-    orphan = {"contents": 0, "hot": 0, "memory": 0, "loops": 0, "content_cues": 0, "bank": 0}
-    for cid, (hot, memory, loops, content_cues, bank) in prep.items():
-        if cid not in items:
-            orphan["contents"] += 1
-            for name, value in (("hot", hot), ("memory", memory), ("loops", loops),
-                                ("content_cues", content_cues), ("bank", bank)):
-                orphan[name] += value
-    return items, orphan
-
-
-def compare_preparations(old: Dict[str, dict], new: Dict[str, dict]) -> dict:
-    """Prepared live tracks of ``old`` and what became of them in ``new``:
-    reduced (same identity, fewer cues), reimported (same file, NEW identity: the preparation
-    is no longer attached), soft_deleted, removed (no longer in the Collection)."""
-    new_by_uuid = {v["uuid"]: v for v in new.values() if v["uuid"]}
-    new_live_by_key: Dict[str, List[dict]] = {}
-    for v in new.values():
-        if not v["deleted"] and v["key"]:
-            new_live_by_key.setdefault(v["key"], []).append(v)
-    out = {"reduced": [], "reimported": [], "soft_deleted": [], "removed": []}
-    for item in old.values():
-        if item["deleted"] or item["score"] <= 0:
-            continue
-        row = {"title": item["title"], "path": item["path"], "hot_before": item["hot"],
-               "memory_before": item["memory"], "loops_before": item["loops"], "cues_before": item["score"]}
-        twin = new_by_uuid.get(item["uuid"]) if item["uuid"] else new.get(item["id"])
-        if twin is not None and not twin["deleted"]:
-            if twin["score"] < item["score"]:
-                out["reduced"].append(row | {"cues_after": twin["score"], "hot_after": twin["hot"]})
-            continue
-        others = new_live_by_key.get(item["key"], [])
-        if others:
-            best = max(others, key=lambda v: v["score"])
-            out["reimported"].append(row | {"cues_after": best["score"], "hot_after": best["hot"]})
-        elif twin is not None:
-            out["soft_deleted"].append(row | {"cues_after": twin["score"]})
-        else:
-            out["removed"].append(row | {"cues_after": 0})
-    out["counts"] = {k: len(v) for k, v in out.items() if isinstance(v, list)}
-    out["cues_lost"] = sum(r["cues_before"] - r["cues_after"] for k in ("reduced", "reimported", "soft_deleted",
-                                                                          "removed") for r in out[k])
-    return out
-
-
-def _backup_inventory(backup_dir: Path) -> Dict[str, dict]:
-    """Open a *copy* of a backup (the backup itself must never be opened: SQLite would
-    create -shm/-wal files and its SHA-256 would change)."""
-    temp = Path(tempfile.mkdtemp(prefix="lbr-backup-read-", dir=str(home())))
-    try:
-        for name in DB_FILES:
-            if (backup_dir / name).is_file():
-                shutil.copy2(backup_dir / name, temp / name)
-        db = open_db(temp / "master.db")
-        try:
-            items, _ = preparation_inventory(db)
-        finally:
-            close_db(db)
-        return items
-    finally:
-        gc.collect()
-        shutil.rmtree(temp, ignore_errors=True)
-
-
-def _current_inventory(db_path: Path) -> Tuple[Dict[str, dict], dict]:
-    db = open_db(db_path)
-    try:
-        return preparation_inventory(db)
-    finally:
-        close_db(db)
-
-
-def _pick_backup(backup_id: Optional[str]) -> Optional[Path]:
-    if backup_id:
-        folder = backups_root() / str(backup_id)
-        if Path(str(backup_id)).name != str(backup_id) or not folder.is_dir():
-            raise EngineError("backup_missing", "Sauvegarde introuvable.")
-        return folder
-    for row in list_backups():
-        if row["consistent"] and row["integrity"] != "incomplete":
-            return Path(row["path"])
-    return None
-
-
-def op_restore_preview(request: dict, reporter: Reporter = SILENT) -> dict:
-    """What a restore would take away: preparations made in Rekordbox AFTER the backup."""
-    db_path = _db_path(request)
-    folder = _pick_backup(str(request.get("backup_id", "")) or None)
-    if folder is None or verify_backup(folder, full=False)["status"] not in ("complete", "verified"):
-        raise EngineError("backup_missing", "Sauvegarde introuvable ou incomplète.")
-    reporter.phase("read", "Comparaison des préparations (Hot Cues) avec la sauvegarde…")
-    current, _ = _current_inventory(db_path)
-    saved = _backup_inventory(folder)
-    diff = compare_preparations(current, saved)
-    added_since = sum(1 for v in current.values() if not v["deleted"] and v["uuid"]
-                      and v["uuid"] not in {s["uuid"] for s in saved.values()})
-    return {"backup_id": folder.name, "would_lose": diff["counts"], "cues_lost": diff["cues_lost"],
-            "tracks_added_since": added_since,
-            "items": (diff["reduced"] + diff["reimported"] + diff["soft_deleted"] + diff["removed"])[:200]}
-
-
-def op_cue_report(request: dict, reporter: Reporter = SILENT) -> dict:
-    """Read-only Hot Cue report of a library, compared with a backup (by default the most
-    recent coherent one). Separates a loss on the SAME track (identity kept, fewer cues) from
-    a NEW identity of the same file (removal then re-import: preparation not attached)."""
-    db_path = _db_path(request)
-    reporter.phase("read", "Inventaire des préparations (Hot Cues, boucles, banques)…")
-    current, orphan = _current_inventory(db_path)
-    live = [v for v in current.values() if not v["deleted"]]
-    prepared_live = [v for v in live if v["score"] > 0]
-    deleted_prepared = [v for v in current.values() if v["deleted"] and v["score"] > 0]
-    live_keys: Dict[str, List[dict]] = {}
-    for v in live:
-        live_keys.setdefault(v["key"], []).append(v)
-    stranded = [v for v in deleted_prepared if v["key"] in live_keys
-                and max(x["score"] for x in live_keys[v["key"]]) < v["score"]]
-    duplicates = {k: v for k, v in live_keys.items() if k and len(v) > 1}
-    dup_uneven = [k for k, v in duplicates.items() if len({x["score"] for x in v}) > 1]
-    missing_anlz = sum(1 for v in prepared_live if v["analysis"] and not anlz_files(db_path.parent, v["analysis"]))
-    report = {
-        "created": _dt.datetime.now().isoformat(timespec="seconds"), "db": str(db_path), "engine": ENGINE_VERSION,
-        "collection": len(live), "prepared": len(prepared_live),
-        "hot_cues": sum(v["hot"] for v in live), "memory_cues": sum(v["memory"] for v in live),
-        "loops": sum(v["loops"] for v in live), "content_cues": sum(v["content_cues"] for v in live),
-        "duplicates": len(duplicates), "duplicates_uneven": len(dup_uneven),
-        "deleted_prepared": len(deleted_prepared), "stranded": [
-            {"title": v["title"], "path": v["path"], "cues": v["score"]} for v in stranded[:200]],
-        "stranded_count": len(stranded), "orphans": orphan, "missing_anlz": missing_anlz,
-        "comparison": None,
-    }
-    folder = _pick_backup(str(request.get("backup_id", "")) or None)
-    if folder is not None:
-        reporter.phase("compare", "Comparaison avec la sauvegarde " + folder.name + "…")
-        diff = compare_preparations(_backup_inventory(folder), current)
-        manifest = read_json(folder / "manifest.json", {}) or {}
-        report["comparison"] = {"backup_id": folder.name, "backup_created": manifest.get("created", ""),
-                                "backup_kind": manifest.get("kind", ""), "counts": diff["counts"],
-                                "cues_lost": diff["cues_lost"],
-                                **{k: diff[k][:200] for k in ("reduced", "reimported", "soft_deleted", "removed")}}
-    report["text"] = cue_report_text(report)
-    folder_out = home() / "reports"
-    folder_out.mkdir(parents=True, exist_ok=True)
-    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    atomic_write_json(folder_out / f"hotcues-{stamp}.json", report)
-    (folder_out / f"hotcues-{stamp}.txt").write_text(report["text"], encoding="utf-8-sig")
-    report["file"] = str(folder_out / f"hotcues-{stamp}.txt")
-    return report
-
-
-def cue_report_text(r: dict) -> str:
-    lines = ["RAPPORT HOT CUES — LBR RekordSync " + r["engine"], r["created"], "",
-             f"Collection : {r['collection']} morceau(x), dont {r['prepared']} préparé(s)",
-             f"Hot Cues : {r['hot_cues']} • Mémoires : {r['memory_cues']} • Boucles : {r['loops']} "
-             f"• contentCue : {r['content_cues']}", ""]
-    o = r["orphans"]
-    if o["contents"]:
-        lines.append(f"⚠ {o['hot'] + o['memory']} cue(s) et {o['content_cues']} entrée(s) contentCue appartiennent à "
-                     f"{o['contents']} morceau(x) qui n'existent plus dans la Collection (retrait de la Collection). "
-                     "Ces préparations ne sont rattachées à aucun morceau.")
-    if r["stranded_count"]:
-        lines.append(f"⚠ {r['stranded_count']} fichier(s) ont leurs préparations sur une entrée SUPPRIMÉE de la "
-                     "Collection, alors que l'entrée active du même fichier en a moins (réimport après suppression).")
-        lines += ["   • " + (s["title"] or Path(s["path"]).name) + f" ({s['cues']} cue(s))" for s in r["stranded"][:20]]
-    if r["duplicates_uneven"]:
-        lines.append(f"ℹ {r['duplicates_uneven']} fichier(s) présents plusieurs fois dans la Collection avec des "
-                     "préparations différentes : RekordSync utilise toujours la copie la plus préparée.")
-    if r["missing_anlz"]:
-        lines.append(f"⚠ {r['missing_anlz']} morceau(x) préparé(s) dont le fichier d'analyse ANLZ est introuvable.")
-    c = r.get("comparison")
-    lines.append("")
-    if not c:
-        lines.append("Aucune sauvegarde disponible pour comparer.")
-    else:
-        n = c["counts"]
-        lines += [f"Comparaison avec la sauvegarde du {c['backup_created'].replace('T', ' ')} ({c['backup_kind']}) :",
-                  f"• Même morceau (identité conservée), moins de cues : {n['reduced']}",
-                  f"• Même fichier réimporté avec une NOUVELLE identité (préparations non rattachées) : {n['reimported']}",
-                  f"• Entrée supprimée (marquée supprimée) : {n['soft_deleted']}",
-                  f"• Retiré de la Collection : {n['removed']}",
-                  f"Total de cues perdus depuis cette sauvegarde : {c['cues_lost']}", ""]
-        for title, key in (("Moins de cues sur le même morceau", "reduced"),
-                           ("Réimportés avec une nouvelle identité", "reimported"),
-                           ("Retirés de la Collection", "removed")):
-            if c[key]:
-                lines.append(title + " :")
-                lines += [f"   • {(x['title'] or Path(x['path']).name)} : {x['cues_before']} → {x['cues_after']}"
-                          for x in c[key][:30]]
-        lines += ["", "Lecture : une baisse « même morceau » n'est jamais due à une synchronisation RekordSync 6.1 "
-                  "(empreinte des préparations vérifiée à chaque écriture) ; une « nouvelle identité » vient d'un "
-                  "retrait de la Collection suivi d'un réimport (manuel, Rekordbox ou reconstruction)."]
-    return "\n".join(lines)
-
-
 OPERATIONS: Dict[str, Callable[[dict, Reporter], dict]] = {
-    "restore_preview": op_restore_preview, "cue_report": op_cue_report,
     "repair_preview": op_repair_preview, "repair_apply": op_repair_apply,
     "status": op_status, "tree": op_tree, "diagnose": op_diagnose, "analyse": op_analyse,
     "apply": op_apply, "backups": op_backups, "restore": op_restore, "backup": op_backup,

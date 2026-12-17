@@ -425,9 +425,7 @@ class CollectionRemoval(EngineTestCase):
                    "options": {"remove_from_playlists": True, "remove_from_collection": True}}
         preview, result = self.sync(request)
         removed = {r["id"] for r in preview["collection_removals"]}
-        # 3 carries a cue (c2): prepared tracks are kept and listed (PERFORMANCE 3.0 Beta 2)
-        self.assertEqual(removed, {"2"})
-        self.assertEqual([r["id"] for r in preview["collection_kept_prepared"]], ["3"])
+        self.assertEqual(removed, {"2", "3"})
         state = self.state()
         self.assertNotIn("2", state.tracks)
         self.assertIn("7", state.tracks)

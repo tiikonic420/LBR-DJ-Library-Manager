@@ -30,10 +30,6 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python -W ignore Tests/test_rekord_engine.py
-      - name: Hot Cue / loops / Beatgrid non-regression (synthetic prepared tracks)
-        env:
-          PYTHONIOENCODING: utf-8
-        run: python -W ignore Tests/test_rekordsync_hotcues.py
   windows-qualification:
     needs: engine-cross-platform
     runs-on: windows-2025
@@ -82,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           $rows=@(Get-Content .build-portable/validation/summary.json -Raw | ConvertFrom-Json)
-          if ($rows.Count -ne 20 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Suite missing or failed' }
+          if ($rows.Count -ne 19 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Suite missing or failed' }
           $audio=Get-Content .build-portable/validation/audio_formats.log -Raw
           if ($audio -notmatch 'Ran 7 tests' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete' }
       - name: Reproducible benchmark (synthetic 20 000 tracks)

@@ -22,7 +22,7 @@ ENGINES['TagStudio']=('tag_studio','Tag Studio','Tags, pochettes et renommage','
 # PERFORMANCE 3.0: RekordSync 6 engine (one session, verified backup, journal). The
 # historical 5.0.6 controller stays in modules/ for reference but is no longer routed.
 if not ALPHA_PILOT:
-    ENGINES['RekordSync']=('rekordsync_v6','RekordSync','Bibliothèque & playlists Rekordbox','6.1','Blue')
+    ENGINES['RekordSync']=('rekordsync_v6','RekordSync','Bibliothèque & playlists Rekordbox','6.0','Blue')
 PALETTES['sombre'].update(bg='#090f19',side='#0b121e',card='#101927',input='#141f30',border='#253248',hover='#1b2940',blue='#245fff',purple='#8733f4',orange='#f15a18',green='#00a876',warn='#d99b30',warnbg='#2a2115')
 
 class LBRManager(core.LBRManager):

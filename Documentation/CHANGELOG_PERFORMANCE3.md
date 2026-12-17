@@ -1,22 +1,5 @@
 # Journal des modifications — PERFORMANCE 3.0
 
-## 3.0 Beta 2 — 2026-12-17 (moteur RekordSync 6.1)
-
-Correctif du bug bloquant « perte des Hot Cues » remonté par les essais réels de la Beta 1. Analyse complète dans ANALYSE_HOT_CUES_BETA2.md. Fonctions validées en Beta 1 inchangées.
-
-### Corrigé
-- Doublons : la copie retenue est la plus préparée, que les cues soient dans `djmdCue` ou `contentCue` (Rekordbox 7), banques de Hot Cues comprises. Avant, la copie vierge pouvait être utilisée.
-- Chemins : un fichier déjà présent dans la Collection sous un autre chemin (jonction, lecteur réseau, nom court) est reconnu comme le même fichier et n'est plus réimporté sans ses préparations.
-- Retrait de la Collection : un morceau préparé (Hot Cues, mémoires, boucles, banques) n'est jamais retiré automatiquement.
-- Reconstruction : un fichier dont la seule entrée est « supprimée » dans Rekordbox s'importe sans erreur.
-
-### Ajouté
-- Vérification après écriture, morceau par morceau : identité (ContentID, UUID, `AnalysisDataPath`), Hot Cues, mémoires, boucles, `contentCue`, banques. Contrôle des fichiers ANLZ (grille, cues) des morceaux concernés.
-- Avertissement et confirmation dédiée lorsque le dossier source contient des copies de morceaux préparés.
-- Restauration : impact annoncé avant confirmation (morceaux et cues posés après la sauvegarde qui disparaîtraient).
-- « Rapport Hot Cues » (lecture seule) : compare l'état actuel à la dernière sauvegarde cohérente. Il distingue une perte sur le même morceau, un réimport avec une nouvelle identité, un retrait de la Collection, les cues orphelins et les préparations restées sur des entrées supprimées.
-- 10 tests de non-régression sur des morceaux préparés (Hot Cues, boucles, Beatgrid/ANLZ, banques) ; qualification portée à 20 suites.
-
 ## 3.0 Beta 1 — 2026-12-17 (branche `feature/claude-performance-final`)
 
 Statut : **Beta**. Tests automatiques sur bibliothèques fictives validés ; validation réelle (Rekordbox 7.3.0.0379, clé USB, Serato) à faire par le Product Owner sur le PC de test.
