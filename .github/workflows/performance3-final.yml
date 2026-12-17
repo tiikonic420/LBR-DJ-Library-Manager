@@ -49,9 +49,31 @@ jobs:
       - name: Provision hash-verified audio test tool
         shell: pwsh
         run: ./Build/prepare_ci_tools.ps1
+      - name: Use the same isolated scratch directory as historical Windows CI
+        shell: pwsh
+        run: |
+          $scratch=Join-Path $env:GITHUB_WORKSPACE '.ci-temp'
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          foreach ($name in @('TMP','TEMP','TMPDIR')) { Add-Content -LiteralPath $env:GITHUB_ENV -Value ($name+'='+$scratch) }
       - name: Build portable (pinned deps, full test gate, private runtime, self-checks, ZIP)
         shell: pwsh
-        run: ./Build/build_portable.ps1 -AllowDownloads -Python313 (Get-Command python).Source
+        run: |
+          try {
+            ./Build/build_portable.ps1 -AllowDownloads -Python313 (Get-Command python).Source
+          } catch {
+            # Public annotations: the failure reason is readable without signing in.
+            $where = $_.InvocationInfo.PositionMessage -replace '\r?\n', ' '
+            Write-Host "::error title=Build portable::$($_.Exception.Message) | $where"
+            $summary = '.build-portable/validation/summary.json'
+            if (Test-Path $summary) {
+              foreach ($row in @(Get-Content $summary -Raw | ConvertFrom-Json) | Where-Object exit_code -ne 0) {
+                $log = ".build-portable/validation/$($row.suite).log"
+                $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join '%0A' } else { 'log absent' }
+                Write-Host "::error title=Suite $($row.suite) (code $($row.exit_code))::$tail"
+              }
+            }
+            throw
+          }
       - name: Require every suite
         shell: pwsh
         run: |

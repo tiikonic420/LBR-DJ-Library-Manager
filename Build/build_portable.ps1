@@ -54,16 +54,19 @@ foreach ($Name in @('python.exe', 'pythonw.exe', 'python313.dll', 'python3.dll',
     $From = Join-Path $Base $Name
     if (Test-Path $From) { Copy-Item $From $Runtime }
 }
-New-Item -ItemType Directory -Force -Path (Join-Path $Runtime 'Lib') | Out-Null
-Get-ChildItem (Join-Path $Base 'Lib') -Exclude 'site-packages', 'test', 'idlelib', 'ensurepip', 'venv', '__pycache__' |
-    Copy-Item -Destination (Join-Path $Runtime 'Lib') -Recurse
-foreach ($Name in @('DLLs', 'tcl')) { Copy-Item (Join-Path $Base $Name) (Join-Path $Runtime $Name) -Recurse }
-Copy-Item $Site (Join-Path $Runtime 'Lib\site-packages') -Recurse
-foreach ($Drop in @('pip', 'pip-*.dist-info', '_distutils_hack', 'distutils-precedence.pth', 'setuptools', 'setuptools-*.dist-info', 'pkg_resources')) {
-    Get-ChildItem (Join-Path $Runtime 'Lib\site-packages') -Filter $Drop -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+# robocopy: long-path aware (deep site-packages trees exceed MAX_PATH under Copy-Item); caches never copied.
+function Copy-Tree([string]$From, [string]$To, [string[]]$ExcludeDirs = @(), [string[]]$ExcludeFiles = @()) {
+    $Arguments = @($From, $To, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD', '__pycache__') + $ExcludeDirs
+    if ($ExcludeFiles.Count) { $Arguments += @('/XF') + $ExcludeFiles }
+    & robocopy @Arguments | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copie échouée ($LASTEXITCODE) : $From" }
+    $global:LASTEXITCODE = 0
 }
-Copy-Item (Join-Path $Root 'Sources_application\*') $App -Recurse
-Get-ChildItem $Payload -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+$BaseLib = Join-Path $Base 'Lib'
+Copy-Tree $BaseLib (Join-Path $Runtime 'Lib') @('site-packages', 'test', 'idlelib', 'ensurepip', 'venv' | ForEach-Object { Join-Path $BaseLib $_ })
+foreach ($Name in @('DLLs', 'tcl')) { Copy-Tree (Join-Path $Base $Name) (Join-Path $Runtime $Name) }
+Copy-Tree $Site (Join-Path $Runtime 'Lib\site-packages') (@('pip', '_distutils_hack', 'setuptools', 'pkg_resources' | ForEach-Object { Join-Path $Site $_ }) + @('pip-*.dist-info', 'setuptools-*.dist-info')) @('distutils-precedence.pth')
+Copy-Tree (Join-Path $Root 'Sources_application') $App
 Get-ChildItem $App -Filter '*.marker' | Remove-Item -Force
 
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -82,7 +85,7 @@ Copy-Item (Join-Path $Root 'LICENSE') (Join-Path $Payload 'LICENSE.txt')
 
 # Self-checks with the copied private runtime only (-I: no user site, no environment).
 $RtPython = Join-Path $Runtime 'python.exe'
-& $RtPython -I -c "import sys,tkinter,PIL,mutagen,rbsync,pyrekordbox,sqlcipher3; assert sys.version_info[:2]==(3,13); print('Runtime privé OK', sys.version)"
+& $RtPython -I -B -c "import sys,tkinter,PIL,mutagen,rbsync,pyrekordbox,sqlcipher3; assert sys.version_info[:2]==(3,13); print('Runtime privé OK', sys.version)"
 if ($LASTEXITCODE -ne 0) { throw 'Runtime copié inutilisable.' }
 # The self-checks never look at the real Rekordbox library: isolated profile and a non-existent DB path.
 $Temp = Join-Path $Work 'selfcheck-profile'
@@ -92,12 +95,14 @@ try {
     $env:LOCALAPPDATA = $Temp; $env:APPDATA = $Temp
     $env:LBR_RS_HOME = Join-Path $Temp 'rs-home'; $env:LBR_RS_BACKUPS = Join-Path $Temp 'rs-backups'
     $Request = (@{ db = (Join-Path $Temp 'absent\master.db') } | ConvertTo-Json -Compress)
-    $Status = $Request | & $RtPython -s -X utf8 (Join-Path $App 'rekord_engine.py') status
+    $Status = $Request | & $RtPython -s -B -X utf8 (Join-Path $App 'rekord_engine.py') status
     if ($LASTEXITCODE -ne 0 -or -not (($Status -join "`n") -match '"ok": true')) { throw "Moteur RekordSync non fonctionnel dans le runtime privé : $Status" }
     $Proc = Start-Process -FilePath (Join-Path $Runtime 'pythonw.exe') -ArgumentList @('-I', '-B', "`"$(Join-Path $App 'start.pyw')`"", '--self-check') -WorkingDirectory $App -PassThru -Wait
     if ($Proc.ExitCode -ne 0) { throw "Auto-test de démarrage de l'interface échoué (code $($Proc.ExitCode))." }
 } finally { $env:LOCALAPPDATA = $OldLocal; $env:APPDATA = $OldRoaming; $env:LBR_RS_HOME = $OldHome; $env:LBR_RS_BACKUPS = $OldBackups }
 
+# Self-checks must leave no bytecode in the delivered tree.
+Get-ChildItem $Payload -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $Freeze = & $Python -m pip freeze --all
 $Freeze | Set-Content -Encoding utf8 (Join-Path $Payload 'DEPENDANCES_INSTALLEES.txt')
 $Commit = try { (& git -C $Root rev-parse HEAD) } catch { "" }
