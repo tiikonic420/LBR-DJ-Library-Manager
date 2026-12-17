@@ -629,6 +629,7 @@ class App(ttk.Frame):
                 self.fail(result, "Test de compatibilité")
                 return
             v = result["result"]["versions"]
+            record_compatibility(v)
             self.dialogs().showinfo("Test de compatibilité réussi",
                                     f"Écriture qualifiée sur copie pour ce schéma de bibliothèque.\n\n"
                                     f"Rekordbox installé : {v.get('rekordbox_installed') or 'non détecté'}\n"
@@ -734,6 +735,40 @@ class App(ttk.Frame):
     def open_backups(self):
         BackupWindow(self)
 
+    def restore_backup_row(self, row, parent, after=None):
+        """Dedicated restore path (also used by « Sauvegardes et récupération »)."""
+        if row["integrity"] in ("corrupt", "incomplete"):
+            self.dialogs().showerror("Restauration impossible", "Cette sauvegarde est incomplète ou corrompue.",
+                                     parent=parent)
+            return
+        message = (f"Restaurer la sauvegarde du {row['created'].replace('T', ' ')} ?\n\n"
+                   "La bibliothèque Rekordbox actuelle sera remplacée par cette sauvegarde après vérification SHA-256. "
+                   "Une copie de sécurité de l'état actuel est créée d'abord. Rekordbox doit être fermé.")
+        if not self.dialogs().confirm("Restaurer une sauvegarde", message, "Restaurer", parent=parent):
+            return
+        divergent = not row["consistent"]
+        if divergent and not self.dialogs().confirm(
+                "Sauvegarde d'un état divergent",
+                "Cette sauvegarde a été prise sur un état non vérifié (avant une réparation, ou copie de sécurité "
+                "avant restauration). La restaurer remet aussi les divergences qu'elle contenait.\n\n"
+                "Confirmer ce retour arrière spécifique ?", "Restaurer l'état divergent", parent=parent):
+            return
+        self.run_engine("Restauration", "restore", self.base_request() | {
+            "backup_id": row["id"], "confirm": True, "allow_divergent": divergent},
+            lambda r: (self._restored(r), after() if after else None))
+
+
+def record_compatibility(versions):
+    """Remember the last successful compatibility test for the dashboard (no library data)."""
+    try:
+        import datetime as _dt
+        from rekord_engine import home
+        from reliability import atomic_json
+        atomic_json(home() / "compatibility.json", {"tested": _dt.datetime.now().isoformat(timespec="seconds"),
+                                                    "result": "compatible", "versions": versions})
+    except Exception:
+        pass
+
 
 class BackupWindow:
     """Inventory, verification and dedicated restore paths for engine backups."""
@@ -811,22 +846,4 @@ class BackupWindow:
         if not row:
             self.owner.dialogs().showinfo("Restauration", "Sélectionne une sauvegarde.", parent=self.win)
             return
-        if row["integrity"] in ("corrupt", "incomplete"):
-            self.owner.dialogs().showerror("Restauration impossible", "Cette sauvegarde est incomplète ou corrompue.",
-                                           parent=self.win)
-            return
-        message = (f"Restaurer la sauvegarde du {row['created'].replace('T', ' ')} ?\n\n"
-                   "La bibliothèque Rekordbox actuelle sera remplacée par cette sauvegarde après vérification SHA-256. "
-                   "Une copie de sécurité de l'état actuel est créée d'abord. Rekordbox doit être fermé.")
-        if not self.owner.dialogs().confirm("Restaurer une sauvegarde", message, "Restaurer", parent=self.win):
-            return
-        divergent = not row["consistent"]
-        if divergent and not self.owner.dialogs().confirm(
-                "Sauvegarde d'un état divergent",
-                "Cette sauvegarde a été prise sur un état non vérifié (avant une réparation, ou copie de sécurité "
-                "avant restauration). La restaurer remet aussi les divergences qu'elle contenait.\n\n"
-                "Confirmer ce retour arrière spécifique ?", "Restaurer l'état divergent", parent=self.win):
-            return
-        self.owner.run_engine("Restauration", "restore", self.owner.base_request() | {
-            "backup_id": row["id"], "confirm": True, "allow_divergent": divergent},
-            lambda r: (self.owner._restored(r), self.refresh() if self.win.winfo_exists() else None))
+        self.owner.restore_backup_row(row, self.win, after=lambda: self.refresh() if self.win.winfo_exists() else None)

@@ -156,8 +156,11 @@ class StudioDialogs:
         footer.pack(side="bottom", fill="x", pady=(scaled(win, 12), 0))
         heading = ttk.Frame(panel, style="Panel.TFrame")
         heading.pack(fill="x", pady=(0, 10))
-        color = self.app.colors["blue" if role == "info" else "warn"]
-        icon = self.app.skin.icon("warning" if role != "info" else "db", color, 28)
+        accent = {"info": "blue", "success": "green", "question": "blue", "warning": "warn", "error": "red"}.get(role, "warn")
+        color = self.app.colors.get(accent, self.app.colors["warn"])
+        icon_name = {"info": "info", "success": "check", "question": "question", "warning": "warning",
+                     "error": "error"}.get(role, "warning")
+        icon = self.app.skin.icon(icon_name, color, scaled(win, 30))
         icon_gap = scaled(win, 10)
         icon_label = ttk.Label(heading, image=icon, style="Card.TLabel")
         icon_label.pack(side="left", padx=(0, icon_gap))
@@ -167,8 +170,8 @@ class StudioDialogs:
         wrap_title(heading, title_label, title_reserved)
         body = ttk.Frame(panel, style="Inset.TFrame")
         body.pack(fill="both", expand=True)
-        text = tk.Text(body, wrap="word", borderwidth=0, padx=10, pady=9,
-                       font=(self.app.font_family, 10), takefocus=True)
+        text = tk.Text(body, wrap="word", borderwidth=0, highlightthickness=0, padx=scaled(win, 12),
+                       pady=scaled(win, 10), font=(self.app.font_family, 10), takefocus=True, spacing1=1, spacing3=2)
         scroll = ttk.Scrollbar(body, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=scroll.set)
         text.pack(side="left", fill="both", expand=True)
@@ -187,7 +190,9 @@ class StudioDialogs:
 
         buttons = []
         for index, (label, value) in enumerate(choices):
-            style = "TButton" if index == 0 else ("Orange.TButton" if role != "info" else "Blue.TButton")
+            primary = {"info": "Blue.TButton", "success": "Green.TButton", "question": "Blue.TButton",
+                       "warning": "Orange.TButton", "error": "Red.TButton"}.get(role, "Orange.TButton")
+            style = primary if index == len(choices) - 1 and (index or len(choices) == 1) else "TButton"
             button = footer.add(label, lambda v=value: close(v), style)
             def enter_action(event, v=value):
                 close(v)

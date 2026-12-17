@@ -107,7 +107,11 @@ class BackupStore:
                             raise Conflict('Fichier modifié pendant la sauvegarde : ' + str(src))
                         entry['sha256'] = entry['expected'] = before
                     files.append(entry)
-                data = {'schema': 1, 'id': identifier, 'label': label, 'created': now(), 'files': files}
+                try:
+                    from release_info import VERSION as app_version
+                except ImportError:
+                    app_version = None
+                data = {'schema': 1, 'id': identifier, 'label': label, 'created': now(), 'files': files, 'app': app_version}
                 atomic_json(folder / 'manifest.json', data)
                 self.verify(identifier)
                 return identifier
