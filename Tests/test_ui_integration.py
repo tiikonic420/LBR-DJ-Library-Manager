@@ -262,10 +262,15 @@ try:
                 canvas.yview_moveto(0)
             return len(found) == 2 and reachable == {0, 1}
         answer_next("Annuler", lambda w: holder.update(d_inside=fully_inside(w, area), d_visible=buttons_visible(w),
+                                                       d_geometry=(w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height(),
+                                                                   w.winfo_reqwidth(), w.winfo_reqheight(), w.wm_geometry()),
                                                        d_radios=radios_visible(w),
                                                        d_confirm=any(str(b.cget("text")) == "Supprimer…" and b.winfo_ismapped()
                                                                      for b in buttons(w))))
         check(f"{name}_delete_cancel_returns_none", DeleteDialog(rekord, delete_preview).show() is None)
+        if not holder.get("d_inside"):
+            # Diagnostic only: the check below still fails; this says where the dialog was.
+            print("delete dialog outside the area", name, area, holder.get("d_geometry"), flush=True)
         check(f"{name}_delete_inside", holder.get("d_inside"))
         check(f"{name}_delete_buttons_visible", holder.get("d_visible") and holder.get("d_confirm"))
         check(f"{name}_delete_modes_visible", holder.get("d_radios"))
