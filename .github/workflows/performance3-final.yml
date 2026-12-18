@@ -141,6 +141,17 @@ jobs:
           # any skipped scan below.
           if ((Get-MpPreference).DisableArchiveScanning) { Set-MpPreference -DisableArchiveScanning $false }
           if ((Get-MpPreference).DisableArchiveScanning) { throw 'Defender archive scanning could not be enabled' }
+          # The ZIP was still "skipped" with archive scanning on: the hosted runner image excludes
+          # whole locations from Defender, which would also make a folder scan vacuous. Show and
+          # remove every exclusion on this throw-away runner (strengthening only), then require none.
+          $pref=Get-MpPreference
+          Write-Host "Defender exclusions on the runner: paths=[$(@($pref.ExclusionPath) -join '; ')] extensions=[$(@($pref.ExclusionExtension) -join '; ')] processes=[$(@($pref.ExclusionProcess) -join '; ')] archiveScanDisabled=$($pref.DisableArchiveScanning)"
+          foreach ($x in @($pref.ExclusionPath | Where-Object { $_ })) { Remove-MpPreference -ExclusionPath $x }
+          foreach ($x in @($pref.ExclusionExtension | Where-Object { $_ })) { Remove-MpPreference -ExclusionExtension $x }
+          foreach ($x in @($pref.ExclusionProcess | Where-Object { $_ })) { Remove-MpPreference -ExclusionProcess $x }
+          $pref=Get-MpPreference
+          if (@($pref.ExclusionPath | Where-Object { $_ }).Count -or @($pref.ExclusionExtension | Where-Object { $_ }).Count -or @($pref.ExclusionProcess | Where-Object { $_ }).Count) { throw 'Defender exclusions could not be removed: a scan here would not be meaningful' }
+          Write-Host 'Defender exclusions removed for the scan; archive scanning enabled.'
           Get-MpPreference | Select-Object ExclusionPath,ExclusionExtension,ExclusionProcess,DisableArchiveScanning | ConvertTo-Json | Set-Content "$evidence/defender-preferences.json"
           $zip=Join-Path $env:RUNNER_TEMP 'lbr-defender-scan.zip'
           Copy-Item -LiteralPath $original -Destination $zip -Force
