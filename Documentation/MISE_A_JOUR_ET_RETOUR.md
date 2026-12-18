@@ -26,8 +26,12 @@ Windows. Changer de version ne supprime donc jamais tes données.
 6. *Paramètres → Configuration* : renseigne une fois les dossiers Musique, XML Rekordbox et
    `_Serato_`. La 3.0 utilise un profil de préférences distinct de celui de la 2.3 : elle ne
    reprend pas ses réglages, et ne les modifie pas (le retour à la 2.3 les retrouve intacts).
-7. *Paramètres → À propos* : la version doit indiquer **PERFORMANCE 3.0 FINAL · version
-   3.0.0 · lanceur 3.0.0.6**.
+7. *Paramètres → À propos* : la version doit indiquer **PERFORMANCE 3.0.1 · version
+   3.0.1 · lanceur 3.0.1.7**.
+
+   **Depuis la 3.0.0** : remplace simplement le dossier par celui de la 3.0.1. Les profils,
+   sauvegardes et réglages sont les mêmes et restent intacts. Pour revenir à la 3.0.0,
+   relance son dossier, gardé à part ; rien n'est à convertir.
 
 ## 2. Migration vers PERFORMANCE 3.0 : ce qui change
 

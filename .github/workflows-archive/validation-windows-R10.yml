@@ -1,3 +1,5 @@
+# ARCHIVÉ le 2026-12-18 : workflow R10 (MSI, 17 suites), inactif hors de .github/workflows/.
+# Remplacé par .github/workflows/performance3-final.yml. Voir README.md de ce dossier.
 name: Windows validation and unsigned RC build
 on:
   workflow_dispatch:

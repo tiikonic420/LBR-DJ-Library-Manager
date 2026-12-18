@@ -77,6 +77,26 @@ détecté une boucle de mise en page de l'accueil à 980 px.
   rapide de l'accueil (fenêtre large, puis réduite vers 1 000 px) est recommandé au Product
   Owner.
 
+### 4 bis. Version 3.0.1 : défaut de l'accueil détecté après publication
+
+Après la fusion dans `main`, la qualification a échoué une fois sur `product_status`. Le
+contrôle ajouté en § 4 a mesuré à 980 px un accueil de 1 017 px de haut, alors que la
+colonne de droite en demandait 1 032.
+
+- **Cause** : en § 4, les colonnes étaient placées à largeur exacte avec une hauteur
+  imposée. Quand on réduit la fenêtre par étapes, le contenu de « État des modules »
+  grandit sans que l'accueil en soit prévenu. Une à trois lignes en bas de la carte
+  restaient masquées, de façon permanente jusqu'au prochain redessin.
+- **Reproduction** : 6 cas sur 6 en local, avec une suite fixe de redimensionnements
+  (1 480, 1 240, 1 100, 1 004, 980 px). Le test du § 4 ne le voyait que selon l'ordre des
+  redimensionnements.
+- **Correction 3.0.1** (`dashboard.py`, présentation seulement) : les colonnes prennent
+  leur hauteur naturelle. Chaque changement de hauteur met à jour l'accueil.
+- **Tests** : la suite fixe ci-dessus a été ajoutée à `product_status`. Elle réussit avec
+  la correction et échoue sur la 3.0.0. La boucle de mise en page de § 4 reste corrigée
+  (0 sur 6 lancements).
+- **Ce qui ne change pas** : moteurs, données et dépendances sont identiques à la 3.0.0.
+  La 3.0.0 publiée (tag `v3.0.0` et son ZIP) n'est pas modifiée.
 ## 5. Verrous conservés
 
 - `Build/build_portable.ps1` refuse de produire le paquet si une suite échoue.

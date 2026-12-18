@@ -7,10 +7,10 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("LBR DJ Library Manager")]
 [assembly: AssemblyCompany("LBR Software")]
 [assembly: AssemblyProduct("LBR DJ Library Manager")]
-[assembly: AssemblyDescription("LBR DJ Library Manager PERFORMANCE 3.0 FINAL")]
-[assembly: AssemblyVersion("3.0.0.6")]
-[assembly: AssemblyFileVersion("3.0.0.6")]
-[assembly: AssemblyInformationalVersion("3.0.0")]
+[assembly: AssemblyDescription("LBR DJ Library Manager PERFORMANCE 3.0.1")]
+[assembly: AssemblyVersion("3.0.1.7")]
+[assembly: AssemblyFileVersion("3.0.1.7")]
+[assembly: AssemblyInformationalVersion("3.0.1")]
 internal static class Launcher {
     [STAThread]
     static int Main(string[] args) {

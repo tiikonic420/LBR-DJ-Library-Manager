@@ -202,6 +202,7 @@ class Dashboard(ttk.Frame):
             self.module_status[info["key"]] = info
         # Content height changes (data, operations, wrapping) reach the placed columns' host.
         for column in self._columns:
+            column.bind("<Configure>", self._queue_height, add="+")
             for child in column.winfo_children():
                 child.bind("<Configure>", self._queue_height, add="+")
         for tile in self.module_tiles.values():
@@ -250,8 +251,12 @@ class Dashboard(ttk.Frame):
         self._split = (left, event.width)
         shortcuts, side = self._columns
         # Exact widths (place): what the columns contain can never widen them.
-        shortcuts.place(x=0, y=0, width=max(1, left - D.px(self, 12)), relheight=1.0)
-        side.place(x=left, y=0, width=max(1, event.width - left), relheight=1.0)
+        # 3.0.1: no imposed height. With relheight=1.0 a column whose content grew while the
+        # window narrowed kept the host's old height and was cut at the bottom (up to three
+        # lines of « État des modules »). Each column now has its natural height, and every
+        # change of it reaches _queue_height through the column's own <Configure>.
+        shortcuts.place(x=0, y=0, width=max(1, left - D.px(self, 12)))
+        side.place(x=left, y=0, width=max(1, event.width - left))
         self._queue_height()
 
     def _queue_height(self, event=None):
