@@ -1,5 +1,33 @@
 # Journal des modifications — PERFORMANCE 3.0
 
+## 3.0.1 — PERFORMANCE 3.0.1 — 2026-12-18 (lanceur 3.0.1.7)
+
+Correctif de l'accueil. Aucun autre changement : moteurs, données, dépendances et
+fonctionnalités sont identiques à la 3.0.0 validée par le Product Owner.
+
+### Correction
+- **Accueil : bas de la carte « État des modules » coupé.** Quand on réduisait la fenêtre par
+  étapes, par exemple de 1 240 à 1 100 px puis à 1 004 px, le contenu de la colonne de
+  droite devenait plus haut sans que l'accueil s'agrandisse. Une à trois lignes en bas de la
+  carte étaient alors masquées, jusqu'au prochain redessin. Le défaut a été introduit en
+  3.0.0 par la correction de la boucle de mise en page. Il a été détecté par la
+  qualification automatique de `main` après la publication.
+- **Correction** (`dashboard.py`, présentation seulement) : les deux colonnes gardent leur
+  largeur exacte, mais prennent désormais leur hauteur naturelle et signalent chacun de
+  ses changements. La boucle de mise en page reste corrigée.
+- **Test** : `product_status` vérifie les deux colonnes après une suite fixe de
+  redimensionnements qui reproduisait le défaut à chaque fois. Ce test échoue sur la 3.0.0.
+
+### Identité
+- Version du produit **3.0.1**, lanceur **3.0.1.7**. Paquet :
+  `LBR_DJ_Library_Manager_PERFORMANCE_3.0.1_Windows_x64.zip`.
+
+### Intégration continue (hors logiciel)
+- La qualification de `main` utilise `performance3-final.yml` : 27 suites, tests audio
+  stricts, intégrité du paquet, audit des dépendances, analyse Microsoft Defender du ZIP et
+  de son contenu. L'ancien workflow R10, qui construisait un MSI et exigeait 17 suites, est
+  archivé dans `.github/workflows-archive/`.
+
 ## 3.0.0 — PERFORMANCE 3.0 FINAL — 2026-12-17 (lanceur 3.0.0.6)
 
 Version finale. Référence fonctionnelle : la RC2 validée par le Product Owner sur son

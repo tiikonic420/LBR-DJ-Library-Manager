@@ -1,9 +1,9 @@
-"""PERFORMANCE 3.0 FINAL — module status and official identity (synthetic profile only).
+"""PERFORMANCE 3.0.1 — module status and official identity (synthetic profile only).
 
 * LBR RekordSync 6.0 — Adaptive Engine: official name, version 6.0, engine « Adaptive Engine »;
 * its status is « FINAL » only when the package records a confirmed final qualification;
   from the sources, or when the build skipped the tests, it is never shown as FINAL;
-* the software is PERFORMANCE 3.0 FINAL, product version 3.0.0, launcher 3.0.0.6; every module,
+* the software is PERFORMANCE 3.0.1, product version 3.0.1, launcher 3.0.1.7; every module,
   like the engine, is « FINAL » only with a confirmed qualification recorded by the package;
 * third-party components stay credited as third-party;
 * the home page « État des modules » shows name, version, engine, status, validation and
@@ -58,25 +58,25 @@ class Identity(unittest.TestCase):
         self.assertTrue(PS.rekordsync_qualified(record))
 
     def test_software_final_identity(self):
-        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0 FINAL")
+        self.assertEqual(release_info.VERSION, "PERFORMANCE 3.0.1")
         soft = PS.software()
         self.assertEqual((soft["name"], soft["release"], soft["product_version"], soft["stage"], soft["launcher"]),
-                         ("LBR DJ Library Manager", "PERFORMANCE 3.0 FINAL", "3.0.0", "FINAL", "3.0.0.6"))
+                         ("LBR DJ Library Manager", "PERFORMANCE 3.0.1", "3.0.1", "FINAL", "3.0.1.7"))
         # From the sources there is no package record: never « stable » here.
         self.assertFalse(soft["stable"])
         self.assertIn("pas une garantie", soft["note"])
         launcher = (ROOT / "Build" / "Launcher.cs").read_text(encoding="utf-8-sig")
-        for line in ('AssemblyVersion("3.0.0.6")', 'AssemblyFileVersion("3.0.0.6")',
-                     'AssemblyInformationalVersion("3.0.0")', 'PERFORMANCE 3.0 FINAL'):
+        for line in ('AssemblyVersion("3.0.1.7")', 'AssemblyFileVersion("3.0.1.7")',
+                     'AssemblyInformationalVersion("3.0.1")', 'PERFORMANCE 3.0.1'):
             self.assertIn(line, launcher)
         build = (ROOT / "Build" / "build_portable.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("launcher_version = '3.0.0.6'; release_stage = 'FINAL'", build)
-        self.assertIn("product_version = '3.0.0'", build)
+        self.assertIn("launcher_version = '3.0.1.7'; release_stage = 'FINAL'", build)
+        self.assertIn("product_version = '3.0.1'", build)
         # Stable only when the build passed every suite; skipped tests never make a stable package.
         self.assertIn("stable = $(if ($SkipTests) { $false } else { $true })", build)
         self.assertIn("if ($LASTEXITCODE -ne 0) { throw 'Tests échoués : compilation bloquée.", build)
         workflow = (ROOT / ".github" / "workflows" / "performance3-final.yml").read_text(encoding="utf-8")
-        self.assertIn("name: LBR-PERFORMANCE-3.0-FINAL-Windows-x64", workflow)
+        self.assertIn("name: LBR-PERFORMANCE-3.0.1-Windows-x64", workflow)
 
     def test_no_invented_validation(self):
         for row in PS.modules({}):
@@ -109,8 +109,8 @@ class Identity(unittest.TestCase):
         self.assertTrue((ROOT / "Licences" / "rbsync-MIT.txt").is_file())
         report = PS.report()
         self.assertEqual(report["rekordsync"], PS.REKORDSYNC_FULL)
-        self.assertEqual(report["application"], "LBR DJ Library Manager — PERFORMANCE 3.0 FINAL")
-        self.assertEqual((report["product_version"], report["launcher"]), ("3.0.0", "3.0.0.6"))
+        self.assertEqual(report["application"], "LBR DJ Library Manager — PERFORMANCE 3.0.1")
+        self.assertEqual((report["product_version"], report["launcher"]), ("3.0.1", "3.0.1.7"))
 
     def test_engine_unchanged(self):
         # The identity change is presentation only: engine version, paths and preferences unchanged.
@@ -219,7 +219,7 @@ class HomePage(unittest.TestCase):
             walk(dash)
             joined = "\n".join(texts)
             for expected in ("LBR RekordSync", "6.0 · Adaptive Engine", "Validation : Validé par le Product Owner",
-                             "PERFORMANCE 3.0 FINAL", "version 3.0.0", "lanceur 3.0.0.6", "Compatibilité :",
+                             "PERFORMANCE 3.0.1", "version 3.0.1", "lanceur 3.0.1.7", "Compatibilité :",
                              "Historique des tâches"):
                 self.assertIn(expected, joined)
             badge = dash.module_rows["RekordSync"]
@@ -279,7 +279,7 @@ class HomePage(unittest.TestCase):
             app.update()
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["rekordsync"], PS.REKORDSYNC_FULL)
-            self.assertEqual(data["application"], "LBR DJ Library Manager — PERFORMANCE 3.0 FINAL")
+            self.assertEqual(data["application"], "LBR DJ Library Manager — PERFORMANCE 3.0.1")
             # The pinned historical diagnostics.py keeps its own label, reported as history only.
             self.assertIn("4.0 RC2", data["application_historique"])
             self.assertEqual(errors, [])
@@ -357,6 +357,15 @@ class HomePage(unittest.TestCase):
                                         max(c.winfo_reqheight() for c in dash._columns), width)
                 for key, tile in dash.kpis.items():
                     self.assertLessEqual(tile.winfo_reqwidth(), tile.winfo_width(), (width, key))
+            # 3.0.1 (found by the CI of main): narrowing the window step by step made the content
+            # of « État des modules » taller without telling the host, whose bottom then cut the
+            # card by up to three lines, for good. Reproduced every time by this exact sequence.
+            for width in (1480, 1240, 1100, 1004, 980, 1028, 986):
+                app.geometry(f"{width}x740")
+                pump(1.0)
+                for column in dash._columns:
+                    self.assertGreaterEqual(column.winfo_height(), column.winfo_reqheight(), (width, str(column)))
+                    self.assertGreaterEqual(dash.grid_host.winfo_height(), column.winfo_reqheight(), (width, str(column)))
         finally:
             app.hub.shutdown()
             app.destroy()

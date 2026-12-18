@@ -1,6 +1,6 @@
-# Guide utilisateur — LBR DJ Library Manager PERFORMANCE 3.0 FINAL
+# Guide utilisateur — LBR DJ Library Manager PERFORMANCE 3.0.1
 
-Version du produit 3.0.0 · lanceur Windows 3.0.0.6 · portable Windows x64, sans
+Version du produit 3.0.1 · lanceur Windows 3.0.1.7 · portable Windows x64, sans
 installation de Python.
 
 ## 1. À quoi sert le logiciel

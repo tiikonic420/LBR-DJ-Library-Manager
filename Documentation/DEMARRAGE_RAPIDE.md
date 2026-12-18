@@ -1,6 +1,6 @@
-# Démarrage rapide — LBR DJ Library Manager PERFORMANCE 3.0 FINAL
+# Démarrage rapide — LBR DJ Library Manager PERFORMANCE 3.0.1
 
-Version du produit 3.0.0 · lanceur Windows 3.0.0.6 · Windows 11 x64 (qualifié ; Windows 10 x64 non qualifié) · aucune installation
+Version du produit 3.0.1 · lanceur Windows 3.0.1.7 · Windows 11 x64 (qualifié ; Windows 10 x64 non qualifié) · aucune installation
 de Python nécessaire (runtime privé inclus).
 
 ## 1. Avant le premier lancement
@@ -12,7 +12,7 @@ de Python nécessaire (runtime privé inclus).
 2. **Vérifie l'archive.** Dans PowerShell, dans le dossier du téléchargement :
 
    ```powershell
-   Get-FileHash .\LBR_DJ_Library_Manager_PERFORMANCE_3.0_FINAL_Windows_x64.zip -Algorithm SHA256
+   Get-FileHash .\LBR_DJ_Library_Manager_PERFORMANCE_3.0.1_Windows_x64.zip -Algorithm SHA256
    ```
 
    L'empreinte doit être identique à celle du fichier `.sha256` publié avec l'archive.

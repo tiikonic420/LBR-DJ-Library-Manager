@@ -1,7 +1,7 @@
 """Single source of truth for product, module and engine identity, versions and status.
 
-PERFORMANCE 3.0 FINAL. Every visible name, version and validation state shown by the
-home page (« État des modules »), the settings (« À propos »), RekordSync, the
+PERFORMANCE 3.0.1 (3.0 FINAL edition, home page fix). Every visible name, version and
+validation state shown by the home page (« État des modules »), the settings (« À propos »), RekordSync, the
 diagnostic report and the documentation comes from here.
 
 Honesty rules:
@@ -9,8 +9,9 @@ Honesty rules:
   build (automated qualification) are read from the package's VERSIONS.json, written
   by Build/build_portable.ps1 only after every qualification suite passed;
 * PERFORMANCE 3.0 FINAL (product version 3.0.0) follows the Product Owner's validation of
-  the RC2 on the Product Owner's test environment. A module is shown « FINAL » only when the package records
-  that the build passed the complete qualification; from the sources it never is;
+  the RC2 on the Product Owner's test environment, and was itself validated by the Product
+  Owner. 3.0.1 only fixes the home page layout (cut « État des modules » card). A module
+  is shown « FINAL » only when the package records that the build passed the complete qualification; from the sources it never is;
 * a validation obtained on one environment is never presented as a universal guarantee;
 * third-party components (rbsync, pyrekordbox, SQLAlchemy, SQLCipher) are credited
   as such and never presented as developed by LBR.
@@ -21,12 +22,13 @@ from pathlib import Path
 from release_info import VERSION
 
 PRODUCT = "LBR DJ Library Manager"
-RELEASE = VERSION                                  # « PERFORMANCE 3.0 FINAL »
-PRODUCT_VERSION = "3.0.0"
+RELEASE = VERSION                                  # « PERFORMANCE 3.0.1 »
+PRODUCT_VERSION = "3.0.1"
 RELEASE_STAGE = "FINAL"                            # RC2 validated by the Product Owner
-RELEASE_NOTE = ("Version finale : RC2 validée par le Product Owner sur son environnement de test. "
+RELEASE_NOTE = ("Version finale : validée par le Product Owner sur son environnement de test (3.0.0) ; "
+                "la 3.0.1 corrige uniquement l'affichage de l'accueil. "
                 "Cette validation n'est pas une garantie de compatibilité avec toutes les configurations.")
-LAUNCHER_VERSION = "3.0.0.6"
+LAUNCHER_VERSION = "3.0.1.7"
 
 REKORDSYNC_NAME = "LBR RekordSync"
 REKORDSYNC_VERSION = "6.0"

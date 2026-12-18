@@ -1,6 +1,6 @@
 # LBR DJ Library Manager
 
-**PERFORMANCE 3.0 FINAL — version 3.0.0** (lanceur Windows 3.0.0.6). Portable Windows x64,
+**PERFORMANCE 3.0.1 — version 3.0.1** (lanceur Windows 3.0.1.7), correctif de l'accueil de la 3.0 FINAL. Portable Windows x64,
 sans installation de Python.
 
 Application Windows de préparation de bibliothèque DJ : Tag Studio, MusicGenre,
@@ -15,7 +15,7 @@ Rekordbox et Serato n'est pas implémenté.
 
 ## Démarrer
 
-1. Télécharger `LBR_DJ_Library_Manager_PERFORMANCE_3.0_FINAL_Windows_x64.zip` et son fichier
+1. Télécharger `LBR_DJ_Library_Manager_PERFORMANCE_3.0.1_Windows_x64.zip` et son fichier
    `.sha256` depuis la page Releases du dépôt, vérifier l'empreinte.
 2. Extraire dans un nouveau dossier, lancer `LBR_DJ_Library_Manager.exe`. Le programme n'est
    pas signé : ne désactiver aucune protection Windows.
