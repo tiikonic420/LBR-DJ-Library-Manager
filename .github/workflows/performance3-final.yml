@@ -134,7 +134,14 @@ jobs:
           $root=$env:LBR_EXTRACTED
           # The runner workspace may be excluded from Defender (the first run reported the ZIP
           # there as "skipped"): scan a byte-identical copy outside it, never accept a skip.
-          Get-MpPreference | Select-Object ExclusionPath,ExclusionExtension,ExclusionProcess | ConvertTo-Json | Set-Content "$evidence/defender-exclusions.json"
+          Get-MpPreference | Select-Object ExclusionPath,ExclusionExtension,ExclusionProcess,DisableArchiveScanning | ConvertTo-Json | Set-Content "$evidence/defender-preferences-before.json"
+          # The second run still reported the ZIP as "skipped" outside the workspace while the
+          # extracted folder next to it was scanned: archive scanning is off on the runner.
+          # Turn it ON (this strengthens protection; nothing is ever disabled) and still refuse
+          # any skipped scan below.
+          if ((Get-MpPreference).DisableArchiveScanning) { Set-MpPreference -DisableArchiveScanning $false }
+          if ((Get-MpPreference).DisableArchiveScanning) { throw 'Defender archive scanning could not be enabled' }
+          Get-MpPreference | Select-Object ExclusionPath,ExclusionExtension,ExclusionProcess,DisableArchiveScanning | ConvertTo-Json | Set-Content "$evidence/defender-preferences.json"
           $zip=Join-Path $env:RUNNER_TEMP 'lbr-defender-scan.zip'
           Copy-Item -LiteralPath $original -Destination $zip -Force
           if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash) { throw 'Scan copy differs from the built ZIP' }
