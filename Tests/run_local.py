@@ -53,6 +53,11 @@ def main():
             ('historical_regression', root / 'Performance/test_regression.py', []),
             ('historical_invariants', root / 'Performance2/test_p2.py', []),
             ('capture_guard', root / 'Performance2/test_capture_guard.py', []),
+            ('rekordsync_engine', root / 'Tests/test_rekord_engine.py', []),
+            ('serato_markers', root / 'Tests/test_serato_markers.py', []),
+            ('rekordsync_delete', root / 'Tests/test_rekord_delete.py', []),
+                ('backup_deletion', root / 'Tests/test_backup_deletion.py', []),
+                ('product_status', root / 'Tests/test_product_status.py', []),
         ]
         if args.gui:
             jobs += [
@@ -62,10 +67,14 @@ def main():
                 ('historical_gui', root / 'Performance/test_gui.py', []),
                 ('historical_gui_p2', root / 'Performance2/test_gui_p2.py', []),
                 ('historical_shutdown', root / 'Performance2/test_shutdown.py', [str(root / 'Sources_application')]),
-                *[(f'workspace_{stage}', root / 'Tests/test_workspace_gui.py', [str(stage)]) for stage in (41, 45, 50)]
+                ('rekordsync_gui', root / 'Tests/test_rekordsync_v6_gui.py', []),
+                *[(f'workspace_scale_{scale}', root / 'Tests/test_workspace_gui.py', [str(scale)]) for scale in (100, 150, 200)],
+                *[(f'ui_integration_{scale}', root / 'Tests/test_ui_integration.py', [str(scale)]) for scale in (100, 125, 150, 200)],
             ]
         for name, script, arguments in jobs:
-            code = 'import sys,runpy;vendor=sys.argv.pop(1);sys.path.append(vendor) if vendor else None;target=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(target,run_name="__main__")'
+            # faulthandler: a suite still running after 225 s writes every thread's stack to its log, then fails
+            # (exit code 1) before the 240 s timeout, so a hang shows where it is. It never turns a failure into a pass.
+            code = 'import sys,runpy,faulthandler;faulthandler.dump_traceback_later(225,exit=True);vendor=sys.argv.pop(1);sys.path.append(vendor) if vendor else None;target=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(target,run_name="__main__")'
             start = time.perf_counter()
             with (out / (name + '.log')).open('w') as stream:
                 try:

@@ -16,3 +16,4 @@ Profil_fictif/
 backups/
 .ci-temp/
 .ci-logs/
+.build-portable/

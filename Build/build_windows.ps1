@@ -13,9 +13,9 @@ if (-not (Test-Path $Python)) {
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.13 avec Tcl/Tk doit être installé.' }
 }
 if ($AllowDownloads) {
-    & $Python -m pip install -r (Join-Path $PSScriptRoot 'requirements-windows.txt')
+    & $Python -m pip --isolated install --index-url https://pypi.org/simple --report (Join-Path $Work 'pypi-install-report.json') -r (Join-Path $PSScriptRoot 'requirements-windows.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Échec des dépendances Python 3.13 ; aucun installateur créé.' }
-    & $Python -m pip install (Join-Path $Root 'Licences\rbsync-source.zip')
+    & $Python -m pip --isolated install --index-url https://pypi.org/simple --no-deps --report (Join-Path $Work 'vendor-install-report.json') (Join-Path $Root 'Licences\rbsync-source.zip')
     if ($LASTEXITCODE -ne 0) { throw 'Échec de rbsync depuis les sources fournies.' }
 } else {
     Write-Host 'Aucun téléchargement autorisé. Utilisation des dépendances déjà présentes dans le venv isolé.'
@@ -24,6 +24,9 @@ if ($AllowDownloads) {
 if ($LASTEXITCODE -ne 0) { throw 'Dépendances manquantes. Préparez le venv ou relancez avec -AllowDownloads pour autoriser pip.' }
 & $Python (Join-Path $Root 'Tests\run_local.py') --gui --output (Join-Path $Work 'validation-sources')
 if ($LASTEXITCODE -ne 0) { throw 'Tests sources échoués. Compilation bloquée.' }
+& $Python -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Installed dependencies are inconsistent.' }
+& $Python -m pip inspect --local | Set-Content -Encoding utf8 (Join-Path $Work 'installed-packages.json')
 $Base = (& $Python -c 'import sys;print(sys.base_prefix)').Trim()
 $Site = Join-Path $Venv 'Lib\site-packages'
 $Runtime = Join-Path $Payload '_internal\python'

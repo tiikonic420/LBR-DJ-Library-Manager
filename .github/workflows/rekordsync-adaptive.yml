@@ -1,0 +1,233 @@
+name: Alpha 3.3 Functional security qualification
+on:
+  push:
+    branches:
+      - feature/alpha3-recovery-engine
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adaptive:
+    strategy:
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Syntax validation
+        run: python -m compileall -q Sources_application Tests
+      - name: Adaptive unit tests (synthetic data only)
+        run: python Tests/test_rekord_compatibility.py
+  regression:
+    needs: adaptive
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONIOENCODING: utf-8
+      LBR_TEST_MODE: '1'
+      LBR_UPLOAD_ALPHA3_PILOT: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Publish qualified Alpha 3.3 Functional' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.16'
+          architecture: x64
+      - name: Provision hash-verified audio test tool
+        shell: pwsh
+        run: ./Build/prepare_ci_tools.ps1
+      - name: Use the same isolated scratch directory as historical Windows CI
+        shell: pwsh
+        run: |
+          $scratch=Join-Path $env:GITHUB_WORKSPACE '.ci-temp'
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          foreach ($name in @('TMP','TEMP','TMPDIR')) { Add-Content -LiteralPath $env:GITHUB_ENV -Value ($name+'='+$scratch) }
+      - name: Install existing pinned project dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r Build/requirements-windows.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          python -m pip install Licences/rbsync-source.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled engine installation failed' }
+      - name: Exercise actual pinned engines on synthetic Rekordbox database
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .security-evidence | Out-Null
+          python -u Tests/test_rekord_copy_checks.py 2>&1 | Tee-Object -FilePath .security-evidence/recovery-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic Rekordbox integration tests failed' }
+      - name: Exercise modal recovery dialogs on Windows
+        shell: pwsh
+        run: |
+          python -u Tests/test_rekord_recovery_ui.py 2>&1 | Tee-Object -FilePath .security-evidence/recovery-ui-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery dialog tests failed' }
+      - name: Run existing source and GUI suites without creating an installer
+        shell: pwsh
+        run: python Tests/run_local.py --gui --output .adaptive-validation
+      - name: Require all existing suites
+        shell: pwsh
+        run: |
+          $rows=@(Get-Content .adaptive-validation/summary.json -Raw | ConvertFrom-Json)
+          if ($rows.Count -ne 17 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Regression suite incomplete or failed' }
+          $audio=Get-Content .adaptive-validation/audio_formats.log -Raw
+          if ($audio -notmatch 'Ran 7 tests' -or $audio -match '(?im)^FAILED\b|^ERROR:|^Traceback|^OK\s+\(skipped=|\.\.\.\s+skipped\b' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete, skipped or failed' }
+      - name: Display every failing suite's log
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path .adaptive-validation/summary.json) {
+            $rows=@(Get-Content .adaptive-validation/summary.json -Raw | ConvertFrom-Json)
+            foreach ($row in $rows | Where-Object exit_code -ne 0) {
+              Write-Host "FAILED SUITE: $($row.suite)"
+              Get-Content -LiteralPath (Join-Path .adaptive-validation ($row.suite+'.log'))
+            }
+          }
+      - name: Preserve regression logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: adaptive-regression-logs
+          include-hidden-files: true
+          path: .adaptive-validation/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Build private Windows runtime after all checks pass (no installer)
+        shell: pwsh
+        run: |
+          python -m venv .build-windows/venv313
+          if ($LASTEXITCODE -ne 0) { throw 'Private build environment failed' }
+          ./Build/build_windows.ps1 -AllowDownloads
+      - name: Prepare and start Alpha 3.3 Functional (no installer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload=Join-Path $PWD '.build-windows/payload'
+          $app=Join-Path $payload '_internal/app'
+          Set-Content -Encoding ascii "$app/ALPHA2.marker" 'REKORDSYNC PILOT ONLY'
+          Set-Content -Encoding ascii "$app/ALPHA3.marker" 'RECOVERY PILOT'
+          Set-Content -Encoding ascii "$app/FUNCTIONAL.marker" 'REPAIR ENGINE'
+          Set-Content -Encoding ascii "$app/release_info.py" @("VERSION = 'PERFORMANCE 3.0 Alpha 3.3 Functional'","STAGE = 50")
+          @'
+          PERFORMANCE 3.0 ALPHA 3.3 FUNCTIONAL - TEST SUR PC SECONDAIRE UNIQUEMENT
+          Non signe, sans installation. Fermer LBR habituel et Rekordbox.
+          Faire une sauvegarde native Rekordbox avant tout essai.
+          Extraire tout le ZIP et lancer LBR_DJ_Library_Manager.exe.
+          Dans RekordSync, Synchroniser verifie la bibliotheque et propose une reparation seulement si admissible.
+          L'import possede son propre apercu et sa confirmation.
+          Sauvegardes adaptatives propose les actions de recuperation du XML.
+          Tester le retour arriere avant de faire un import ou de modifier la bibliotheque.
+          '@ | Set-Content -Encoding utf8 "$payload/LIRE_AVANT_TEST_ALPHA.txt"
+          @{version='PERFORMANCE 3.0 Alpha 3.3 Functional';scope='transactional RekordSync pilot';signed=$false;windows_manual='pending';commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$payload/VERSIONS.json"
+          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP 'lbr-functional-ui-local'
+          $env:APPDATA=Join-Path $env:RUNNER_TEMP 'lbr-functional-ui-roaming'
+          & "$payload/_internal/python/python.exe" -I -B "$app/start.pyw" --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged functional UI failed' }
+          Write-Host 'FUNCTIONAL_UI_SELF_CHECK_OK'
+          Get-ChildItem "$payload" -File -Recurse | ForEach-Object {
+            $h=Get-FileHash $_.FullName -Algorithm SHA256
+            "$($h.Hash)  $($_.FullName.Substring($payload.Length+1))"
+          } | Set-Content -Encoding utf8 "$payload/SHA256_ALPHA.txt"
+      - name: Audit dependency provenance and known vulnerabilities
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .security-evidence | Out-Null
+          python Build/audit_alpha_candidate.py .build-windows .security-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency security gate failed' }
+      - name: Scan the complete prepared candidate with active Microsoft Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload=(Resolve-Path .build-windows/payload).Path
+          $evidence=(Resolve-Path .security-evidence).Path
+          function Inventory($root) {
+            @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
+              $_.FullName.Substring($root.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            } | Sort-Object)
+          }
+          $before=@(Inventory $payload)
+          if ($before.Count -lt 1000) { throw 'Candidate inventory unexpectedly small' }
+          $before | Set-Content "$evidence/candidate-inventory.txt"
+          $status=Get-MpComputerStatus
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') {throw 'Defender unavailable'}
+          $scanner=Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $scanner) {$scanner=Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"}
+          if ((Get-AuthenticodeSignature $scanner.FullName).Status -ne 'Valid') {throw 'Defender scanner signature invalid'}
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            $_.Exception.Message | Set-Content "$evidence/defender-update-default.txt"
+            $updateLog=@(& $scanner.FullName -SignatureUpdate -MMPC 2>&1)
+            $updateCode=$LASTEXITCODE
+            $updateLog | Set-Content "$evidence/defender-update-mmpc.txt"
+            $updateLog | Write-Host
+            if ($updateCode -ne 0) { throw 'Defender security intelligence update failed using both sources' }
+          }
+          $status=Get-MpComputerStatus
+          $status | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content "$evidence/defender-status.json"
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalDays -gt 2) {throw 'Defender not active or signatures stale'}
+          $start=Get-Date
+          $log=@(& $scanner.FullName -Scan -ScanType 3 -File $payload 2>&1)
+          $code=$LASTEXITCODE
+          $log | Set-Content "$evidence/defender-scan.txt"
+          $log | Write-Host
+          $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $start -or (($_.Resources -join ' ') -like "*$payload*") })
+          ConvertTo-Json -InputObject $detections -Depth 8 | Set-Content "$evidence/defender-detections.json"
+          $after=@(Inventory $payload)
+          if ($code -ne 0 -or $detections.Count -gt 0 -or ($log -join ' ') -match '(?i)\bskipped\b' -or $before.Count -ne $after.Count -or @(Compare-Object $before $after -CaseSensitive).Count -ne 0) {throw 'Defender scan incomplete, detected a threat, or altered candidate'}
+          'Candidate directory scan completed without reported detections; not a Google Safe Browsing clearance.' | Set-Content "$evidence/defender-result.txt"
+          if ($env:LBR_UPLOAD_ALPHA3_PILOT -eq 'true') {
+            $pilot=Join-Path $PWD '.alpha3-pilot'
+            New-Item -ItemType Directory -Path $pilot | Out-Null
+            $zip=Join-Path $pilot 'LBR-PERFORMANCE-3.0-Alpha-3.3-Functional-Windows-x64.zip'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
+            $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+            $extracted=Join-Path $env:RUNNER_TEMP 'lbr-alpha3-zip-verification'
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extracted)
+            $zipInventory=@(Inventory $extracted)
+            if ($before.Count -ne $zipInventory.Count -or @(Compare-Object $before $zipInventory -CaseSensitive).Count -ne 0) { throw 'Extracted ZIP content differs from the qualified candidate' }
+            $zipInventory | Set-Content "$evidence/portable-zip-inventory.txt"
+            $zipStart=Get-Date
+            $zipLog=@(& $scanner.FullName -Scan -ScanType 3 -File $extracted 2>&1)
+            $zipCode=$LASTEXITCODE
+            $zipLog | Set-Content "$evidence/defender-extracted-zip.txt"
+            $zipLog | Write-Host
+            $zipDetections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $zipStart -or (($_.Resources -join ' ') -like "*$extracted*") })
+            ConvertTo-Json -InputObject $zipDetections -Depth 8 | Set-Content "$evidence/defender-extracted-zip-detections.json"
+            if ($zipCode -ne 0 -or $zipDetections.Count -gt 0 -or ($zipLog -join ' ') -match '(?i)\bskipped\b') { throw 'Defender scan of extracted ZIP incomplete or detected a threat' }
+            $zipAfter=@(Inventory $extracted)
+            if ($zipInventory.Count -ne $zipAfter.Count -or @(Compare-Object $zipInventory $zipAfter -CaseSensitive).Count -ne 0) { throw 'Defender changed the extracted ZIP content' }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipHash) { throw 'Portable ZIP changed during qualification' }
+            "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -Encoding ascii "$pilot/SHA256SUMS.txt"
+            Copy-Item -LiteralPath "$pilot/SHA256SUMS.txt" -Destination "$evidence/portable-zip-sha256.txt"
+          }
+      - name: Preserve provenance and security evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: alpha3-security-evidence
+          path: |
+            .security-evidence/
+            .build-windows/pypi-install-report.json
+            .build-windows/vendor-install-report.json
+            .build-windows/installed-packages.json
+            .build-windows/payload/VERSIONS.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload the qualified portable pilot
+        if: success() && env.LBR_UPLOAD_ALPHA3_PILOT == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LBR-PERFORMANCE-3.0-Alpha-3.3-Functional-Windows-x64
+          path: .alpha3-pilot/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

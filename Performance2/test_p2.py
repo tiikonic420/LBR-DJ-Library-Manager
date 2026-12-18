@@ -15,7 +15,9 @@ from mutagen.id3 import ID3,TXXX,APIC
 class Checks(unittest.TestCase):
  def test_only_presentation_file_changed(self):
   for p in BASE.rglob('*.py'):
-   if p.name not in {'design_system.py','LBR_DJ_Library_Manager_FINAL.py'}:
+   # Presentation-only files. dashboard.py joined in PERFORMANCE 3.0 Beta 2 (requested
+   # dashboard redesign); its WAV safety notice stays pinned verbatim by the WAV test below.
+   if p.name not in {'design_system.py','LBR_DJ_Library_Manager_FINAL.py','dashboard.py'}:
     reference=ROOT/'Reference_FINAL/modules'/p.name if p.name=='rekordsync_v5_0_6.py' and (ROOT/'Reference_FINAL').exists() else p
     actual=(NEW/p.relative_to(BASE)).read_text(encoding='utf-8')
     if p.name=='task_hub.py':
@@ -23,6 +25,26 @@ class Checks(unittest.TestCase):
      # Removing precisely that additive hook must yield the reference verbatim.
      actual=actual.replace(';self.listeners=[];self.finalizers=[]',';self.listeners=[]')
      actual=actual.replace("            for callback in self.finalizers:\n                try:callback(failure)\n                except Exception:failure=(failure or '')+'\\n'+traceback.format_exc()\n",'')
+    if p.name=='integrated_ui.py':
+     # Exact additive adaptive controls; the remaining historical UI must match.
+     adaptive="""    controls=[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)]
+    if hasattr(a,'compatibility_test'):
+        controls.insert(1,('Tester la compatibilité',a.compatibility_test))
+    if hasattr(a,'compatibility_history'):
+        controls.insert(2,('Historique compatibilité',a.compatibility_history))
+    if hasattr(a,'compatibility_sync'):
+        controls.insert(3,('Sync adaptative (1 à 10)' if getattr(a,'adaptive_batch',False) else 'Sync adaptative (1 playlist)',a.compatibility_sync))
+    if hasattr(a,'adaptive_backup_history'):
+        controls.insert(4,('Sauvegardes adaptatives',a.adaptive_backup_history))
+    actions(tools,controls)"""
+     legacy="    actions(tools,[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)])"
+     self.assertEqual(actual.count(adaptive),1)
+     actual=actual.replace(adaptive,legacy)
+    if p.name=='rbsync_entry.py':
+     # Explicitly account for the exact Windows 1224 fix; no other edits accepted.
+     expected="\"\"\"Pinned bundled rbsync CLI, using the private application runtime.\"\"\"\nimport gc\nimport rbsync\nfrom rbsync.cli import main\n\n\ndef install_windows_close_fix():\n    \"\"\"LBR local fix for upstream rbsync 0.2.0; do not broaden its version gate.\"\"\"\n    import os\n    if os.name != 'nt' or rbsync.__version__ != '0.2.0':\n        return\n    from rbsync.rekordbox import Library\n\n    def close(self):\n        try:\n            self.db.close()\n        finally:\n            self.db.engine.dispose()\n            gc.collect()\n\n    Library.close = close\n\n\nif __name__ == '__main__':\n    install_windows_close_fix()\n    raise SystemExit(main())\n"
+     self.assertEqual(actual,expected)
+     actual="\"\"\"Pinned bundled rbsync CLI, using the private application runtime.\"\"\"\nfrom rbsync.cli import main\nif __name__ == '__main__':\n    raise SystemExit(main())\n"
     self.assertEqual(reference.read_text(encoding='utf-8'),actual,str(p))
  def test_crate_unicode_wav_roundtrip(self):
   paths=['C:/Fictif/Été Réunion.wav','D:/Fictif/Autre.flac'];data=new.make_crate(paths)

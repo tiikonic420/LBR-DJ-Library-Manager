@@ -1,24 +1,44 @@
 # LBR DJ Library Manager
 
-> **Contrôle de distribution en échec :** les 104 ICE ont été exécutés sur le MSI R10 publié et révèlent des erreurs de construction. Une correction d’installateur distincte est en cours de qualification. Voir [le rapport ICE](Documentation/VALIDATION_ICE_R10.md). R10 reste une préversion, pas une version stable.
+**PERFORMANCE 3.0 FINAL — version 3.0.0** (lanceur Windows 3.0.0.6). Portable Windows x64,
+sans installation de Python.
 
-Application Windows pour Tag Studio, MusicGenre, RekordSync et transfert Rekordbox vers Serato. Édition des métadonnées et pochettes, glisser-déposer audio, sauvegardes, restauration et contrôles d'intégrité dans un espace Bibliothèque et sécurité facultatif.
+Application Windows de préparation de bibliothèque DJ : Tag Studio, MusicGenre,
+**LBR RekordSync 6.0 — Adaptive Engine** (synchronisation de dossiers vers Rekordbox),
+transfert Rekordbox → Serato (crates, Hot Cues, boucles), Bibliothèque intelligente,
+Sauvegardes et récupération, Historique des tâches.
 
-**5.0 RC R10 — candidate non signée, validation stable non autorisée.** Utiliser exclusivement des fichiers et bibliothèques fictifs pour la campagne de validation. LBR est indépendant d'AlphaTheta/Pioneer DJ et de Serato, sans agrément revendiqué.
+LBR est indépendant d'AlphaTheta / Pioneer DJ et de Serato, sans agrément revendiqué.
+Validation réelle par le Product Owner sur son environnement de test ; ce n'est pas une
+garantie de compatibilité avec toutes les configurations. Le transfert des Beatgrids entre
+Rekordbox et Serato n'est pas implémenté.
 
-## Installation et désinstallation
+## Démarrer
 
-La [préversion R10 non signée est disponible](https://github.com/tiikonic420/LBR-DJ-Library-Manager/releases/tag/v5.0.0-rc10). Les quatre téléchargements publics ont été vérifiés par SHA256. Télécharger le paquet complet avec notices et sources, extraire son contenu puis ouvrir le MSI. Le paquet est destiné à Windows 11 x64 et s'installe pour l'utilisateur courant. Désinstaller depuis Paramètres Windows → Applications → Applications installées. Les sauvegardes du profil utilisateur doivent rester conservées. Ne pas désactiver les protections si Windows bloque le lancement.
+1. Télécharger `LBR_DJ_Library_Manager_PERFORMANCE_3.0_FINAL_Windows_x64.zip` et son fichier
+   `.sha256` depuis la page Releases du dépôt, vérifier l'empreinte.
+2. Extraire dans un nouveau dossier, lancer `LBR_DJ_Library_Manager.exe`. Le programme n'est
+   pas signé : ne désactiver aucune protection Windows.
+3. Lire [le démarrage rapide](Documentation/DEMARRAGE_RAPIDE.md), puis
+   [le guide utilisateur](Documentation/GUIDE_UTILISATEUR.md),
+   [les modules](Documentation/GUIDE_MODULES.md),
+   [la sauvegarde et la récupération](Documentation/SAUVEGARDE_RECUPERATION.md),
+   [la compatibilité Rekordbox / Serato](Documentation/COMPATIBILITE_REKORDBOX_SERATO.md),
+   [les limitations](Documentation/LIMITATIONS_CONNUES.md) et
+   [la mise à jour depuis 2.3](Documentation/MISE_A_JOUR_ET_RETOUR.md).
 
-Lire [le guide](Documentation/GUIDE_UTILISATEUR.md), [les résultats](Documentation/ESSAI_MSI_GITHUB.md) et [les contrôles restants](Documentation/ETAT_VALIDATION.md). Le parcours PC sur données fictives passe ; le lancement non signé reste bloqué dans Sandbox. ICE exhaustif et intégrations DJ externes restent ouverts.
+Qualification : [rapport final](Documentation/QUALIFICATION_FINALE.md) ·
+historique : [journal des modifications](Documentation/CHANGELOG_PERFORMANCE3.md).
 
+Les anciennes préversions (dont la préversion MSI 5.0 RC R10) restent disponibles sur la
+page Releases ; elles ne sont pas maintenues par cette version.
 ## Licence et sources
 
 Le code et les éléments originaux sont sous GPL-3.0-or-later, selon la déclaration du mainteneur. Les composants tiers gardent leurs licences. Voir [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [la revue](Documentation/REVUE_LICENCES.md) et Licences. Les sources, tests et scripts de construction sont dans ce dépôt. L'archive de sources accompagne le paquet publié.
 
 ## Construction Windows
 
-Le [build Windows](Documentation/BUILD_PUBLIC.md) utilise Python 3.13 et le constructeur MSI natif. Le run GitHub [41406418487](https://github.com/tiikonic420/LBR-DJ-Library-Manager/actions/runs/41406418487) réussit : 17 suites, 105 cas sans ignorés et six scénarios GUI supplémentaires. Les sept tests audio passent. Les ajouts documentaires et de notices ultérieurs ne changent pas l'identité du MSI déjà testé.
+Le portable PERFORMANCE 3.0 est produit par `Build/build_portable.ps1` (Python 3.13, dépendances épinglées, 27 suites de qualification obligatoires) et par le workflow GitHub `performance3-final.yml`. Historique MSI : le [build Windows](Documentation/BUILD_PUBLIC.md) utilise Python 3.13 et le constructeur MSI natif. Le run GitHub [41406418487](https://github.com/tiikonic420/LBR-DJ-Library-Manager/actions/runs/41406418487) réussit : 17 suites, 105 cas sans ignorés et six scénarios GUI supplémentaires. Les sept tests audio passent. Les ajouts documentaires et de notices ultérieurs ne changent pas l'identité du MSI déjà testé.
 
 ## Code signing policy
 

@@ -119,7 +119,16 @@ def build_rekord(a):
     a.logcard=ttk.Frame(a,style='Card.TFrame',padding=12)
     a.logbody=ttk.Frame(a.logcard,style='Card.TFrame');a.log=journal(a.logbody,6);a.log_visible=False
     tools=ttk.Frame(a,style='Card.TFrame',padding=12);tools.pack(fill='x')
-    actions(tools,[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)])
+    controls=[('Diagnostic',a.doctor),('Ajouter Collection',a.import_collection),('Sync playlists',a.apply_all),('Vérifier / installer rbsync',a.install)]
+    if hasattr(a,'compatibility_test'):
+        controls.insert(1,('Tester la compatibilité',a.compatibility_test))
+    if hasattr(a,'compatibility_history'):
+        controls.insert(2,('Historique compatibilité',a.compatibility_history))
+    if hasattr(a,'compatibility_sync'):
+        controls.insert(3,('Sync adaptative (1 à 10)' if getattr(a,'adaptive_batch',False) else 'Sync adaptative (1 playlist)',a.compatibility_sync))
+    if hasattr(a,'adaptive_backup_history'):
+        controls.insert(4,('Sauvegardes adaptatives',a.adaptive_backup_history))
+    actions(tools,controls)
     a.log_toggle_btn=ttk.Button(tools,text='Journal technique ▼',command=a.toggle_log);a.log_toggle_btn.pack(anchor='w',pady=(5,0))
     # toggle_log inserts before this direct sibling.
     def toggle():
