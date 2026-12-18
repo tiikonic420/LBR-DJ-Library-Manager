@@ -1,8 +1,14 @@
 name: PERFORMANCE 3.0 final qualification
+# Qualification of the current product (PERFORMANCE 3.0, portable, no MSI) on main and on the
+# release branch. The R10 workflow (MSI, 17 suites) is archived in .github/workflows-archive/.
 on:
   push:
     branches:
+      - main
       - feature/claude-performance-final
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -80,7 +86,32 @@ jobs:
           $rows=@(Get-Content .build-portable/validation/summary.json -Raw | ConvertFrom-Json)
           if ($rows.Count -ne 27 -or @($rows | Where-Object exit_code -ne 0).Count) { throw 'Suite missing or failed' }
           $audio=Get-Content .build-portable/validation/audio_formats.log -Raw
-          if ($audio -notmatch 'Ran 7 tests' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete' }
+          # Same strictness as the archived R10 gate: no failure, error or skipped audio test.
+          if ($audio -notmatch 'Ran 7 tests' -or $audio -match '(?im)^FAILED\b|^ERROR:|^Traceback|^OK\s+\(skipped=|\.\.\.\s+skipped\b' -or $audio -notmatch '(?m)^OK\s*$') { throw 'Audio tests incomplete, skipped or failed' }
+          Get-ChildItem .build-portable/validation/*.log | Select-String -Pattern 'skipped' | ForEach-Object { Write-Warning $_.Line }
+      - name: Verify package integrity (archive SHA-256 and per-file manifest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=@(Get-ChildItem Distribution/*.zip)
+          if ($zip.Count -ne 1) { throw "Expected exactly one portable ZIP, found $($zip.Count)" }
+          $expected=((Get-Content "$($zip[0].FullName).sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          if ((Get-FileHash $zip[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'ZIP SHA-256 differs from its .sha256 file' }
+          $extracted=Join-Path $env:RUNNER_TEMP 'lbr-portable-check'
+          Expand-Archive $zip[0].FullName $extracted
+          $root=@(Get-ChildItem $extracted -Directory)[0].FullName
+          $bad=0; $count=0
+          foreach ($line in Get-Content (Join-Path $root 'SHA256_FICHIERS.txt')) {
+            if ($line -notmatch '^[0-9a-f]{64}  ') { continue }
+            $count++
+            $file=Join-Path $root $line.Substring(66)
+            if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $line.Substring(0,64)) { $bad++ }
+          }
+          if ($count -lt 1000 -or $bad -ne 0) { throw "Per-file manifest check failed: $bad mismatches out of $count" }
+          $versions=Get-Content (Join-Path $root 'VERSIONS.json') -Raw | ConvertFrom-Json
+          if ($versions.source_commit -ne $env:GITHUB_SHA -or $versions.tests -ne 'passed') { throw 'VERSIONS.json does not describe this qualified commit' }
+          Write-Host "Manifest OK: $count files, ZIP $expected"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "LBR_EXTRACTED=$root"
       - name: Reproducible benchmark (synthetic 20 000 tracks)
         shell: pwsh
         run: |
@@ -93,6 +124,51 @@ jobs:
           New-Item -ItemType Directory -Force .security-evidence | Out-Null
           python Build/audit_alpha_candidate.py .build-portable .security-evidence
           if ($LASTEXITCODE -ne 0) { throw 'Dependency security gate failed' }
+      - name: Scan the ZIP and its extracted content with active Microsoft Defender
+        shell: pwsh
+        run: |
+          # Kept from the archived R10 / Alpha 3 security gates. Defender is never disabled.
+          $ErrorActionPreference='Stop'
+          $evidence=(Resolve-Path .security-evidence).Path
+          $zip=@(Get-ChildItem Distribution/*.zip)[0].FullName
+          $root=$env:LBR_EXTRACTED
+          function Inventory($dir) {
+            @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object {
+              $_.FullName.Substring($dir.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            } | Sort-Object)
+          }
+          $before=@(Inventory $root)
+          $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          $status=Get-MpComputerStatus
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') { throw 'Defender unavailable' }
+          $scanner=Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $scanner) { $scanner=Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          if ((Get-AuthenticodeSignature $scanner.FullName).Status -ne 'Valid') { throw 'Defender scanner signature invalid' }
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            $_.Exception.Message | Set-Content "$evidence/defender-update-default.txt"
+            $updateLog=@(& $scanner.FullName -SignatureUpdate -MMPC 2>&1)
+            $updateCode=$LASTEXITCODE
+            $updateLog | Set-Content "$evidence/defender-update-mmpc.txt"
+            if ($updateCode -ne 0) { throw 'Defender security intelligence update failed using both sources' }
+          }
+          $status=Get-MpComputerStatus
+          $status | Select-Object AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | ConvertTo-Json | Set-Content "$evidence/defender-status.json"
+          if (-not $status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalDays -gt 2) { throw 'Defender not active or signatures stale' }
+          $start=Get-Date
+          $log=@()
+          foreach ($target in @($zip, $root)) {
+            $log+=@(& $scanner.FullName -Scan -ScanType 3 -File $target 2>&1)
+            if ($LASTEXITCODE -ne 0) { $log | Write-Host; throw "Defender scan failed or detected a threat: $target" }
+          }
+          $log | Set-Content "$evidence/defender-scan.txt"
+          $log | Write-Host
+          $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $start -or (($_.Resources -join ' ') -like "*$root*") })
+          ConvertTo-Json -InputObject $detections -Depth 8 | Set-Content "$evidence/defender-detections.json"
+          $after=@(Inventory $root)
+          if ($detections.Count -gt 0 -or ($log -join ' ') -match '(?i)\bskipped\b' -or @(Compare-Object $before $after -CaseSensitive).Count -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipHash) { throw 'Defender scan incomplete, detected a threat, or altered the package' }
+          'ZIP and extracted package scanned without reported detections; not a Google Safe Browsing clearance.' | Set-Content "$evidence/defender-result.txt"
       - name: Upload logs and evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
