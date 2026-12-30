@@ -1,5 +1,6 @@
 """Calculs purs : latences, comparaison, critères, conditions de lancement, ordre de campagne."""
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,7 @@ from unittest import mock
 
 import base  # noqa: F401  (chemins)
 import banc
+import commun
 import comparateur
 import conditions
 import mesures
@@ -172,27 +174,60 @@ class Campagne(unittest.TestCase):
 
 
 class CheminsPrives(unittest.TestCase):
-    """Le nom de session d'un runner GitHub figure déjà dans des bibliothèques publiques : admis là-bas, dans ces fichiers intacts seulement."""
+    """Le nom de session d'un runner GitHub figure déjà dans trois fichiers publics : admis là-bas, dans ces trois fichiers intacts, à leur place."""
     RUNNER = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ID": "1", "USERNAME": "runneradmin", "COMPUTERNAME": "runner-essai"}
+    NOM = "numpy\\config.py"
+    CONTENU = rb"C:\Users\runneradmin\AppData"
 
-    def chercher(self, contenus, runner, officiels=()):
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, self.RUNNER):
-            if not runner:
-                del os.environ["GITHUB_RUN_ID"]
+    def chercher(self, contenus, admis=None, **env):
+        """`admis` remplace la liste des fichiers publics, par défaut CONTENU sous NOM ; une variable à None est retirée."""
+        admis = {self.NOM: self.CONTENU} if admis is None else admis
+        liste = {n: hashlib.sha256(c).hexdigest() for n, c in admis.items()}
+        env = self.RUNNER | env
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {k: v for k, v in env.items() if v is not None}), \
+                mock.patch.object(portable31, "FICHIERS_PUBLICS", liste):
+            for k in [k for k, v in env.items() if v is None]:
+                os.environ.pop(k, None)
             for nom, contenu in contenus.items():
+                os.makedirs(os.path.dirname(os.path.join(d, nom)), exist_ok=True)
                 with open(os.path.join(d, nom), "wb") as flux:
                     flux.write(contenu)
-            return sorted(portable31.chemins_prives(d, {portable31.sha256(os.path.join(d, n)) for n in officiels}))
+            return sorted(portable31.chemins_prives(d))
 
-    def test_fichier_officiel_intact(self):
-        f = {"numpy.py": rb"C:\Users\runneradmin\AppData", "propre.txt": b"rien"}
-        self.assertEqual(self.chercher(f, True, ["numpy.py"]), [])
-        self.assertEqual(self.chercher(f, True), ["numpy.py"])                      # fichier inconnu ou modifié : refusé
-        self.assertEqual(self.chercher(f, False, ["numpy.py"]), ["numpy.py"])       # sur un PC : aucune tolérance
+    def test_admis_a_sa_place_intact_sur_un_runner(self):
+        self.assertEqual(self.chercher({self.NOM: self.CONTENU, "propre.txt": b"rien"}), [])
 
-    def test_dossiers_de_travail_toujours_refuses(self):
-        f = {"a.txt": rb"C:\LBR-P31\q", "b.txt": "E:\\Musique".encode("utf-16-le"), "c.txt": b"runner-essai"}
-        self.assertEqual(self.chercher(f, True, ["a.txt", "b.txt"]), ["a.txt", "b.txt", "c.txt"])
+    def test_contexte(self):
+        for ecart in ({"GITHUB_ACTIONS": None}, {"RUNNER_ENVIRONMENT": None}, {"GITHUB_RUN_ID": None}, {"RUNNER_ENVIRONMENT": "self-hosted"}):
+            with self.subTest(ecart):
+                self.assertEqual(self.chercher({self.NOM: self.CONTENU}, **ecart), [self.NOM])
+
+    def test_autre_session(self):
+        """La tolérance vaut pour « runneradmin », jamais pour le nom d'une personne."""
+        contenu = rb"C:\Users\quelquun\AppData"
+        self.assertEqual(self.chercher({self.NOM: contenu}, {self.NOM: contenu}, USERNAME="quelquun"), [self.NOM])
+
+    def test_empreinte_et_chemin(self):
+        self.assertEqual(self.chercher({self.NOM: self.CONTENU + b" "}), [self.NOM])                          # modifié
+        self.assertEqual(self.chercher({"autre\\config.py": self.CONTENU}), ["autre\\config.py"])             # même contenu, ailleurs
+        self.assertEqual(self.chercher({"x.dat": "RunnerAdmin".encode("utf-16-le")}), ["x.dat"])              # inconnu
+        self.assertEqual(self.chercher({self.NOM: self.CONTENU}, {}), [self.NOM])                             # liste vide
+
+    def test_machine_et_dossiers_de_travail_toujours_refuses(self):
+        for contenu in (rb"C:\LBR-P31\q", b"c:/lbr-p31/q", "E:\\Musique".encode("utf-16-le"), b"runner-essai"):
+            with self.subTest(contenu):
+                self.assertEqual(self.chercher({self.NOM: contenu}, {self.NOM: contenu}), [self.NOM])
+
+    def test_liste_reelle(self):
+        """Trois fichiers, pas un de plus : tous ceux du Python officiel qui contiennent ce nom, avec leur empreinte officielle."""
+        officiel, vus = commun.portable(), {}
+        for chemin in portable31.fichiers(os.path.join(officiel, "_internal", "python")):
+            with open(chemin, "rb") as flux:
+                contenu = flux.read().lower()
+            if not chemin.endswith(".pyc") and any(portable31.NOM_PUBLIC.encode(c) in contenu for c in ("utf-8", "utf-16-le")):
+                vus[os.path.relpath(chemin, officiel)] = portable31.sha256(chemin)
+        self.assertEqual(len(portable31.FICHIERS_PUBLICS), 3)
+        self.assertEqual(vus, portable31.FICHIERS_PUBLICS)
 
 
 if __name__ == "__main__":

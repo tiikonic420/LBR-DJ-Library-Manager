@@ -51,8 +51,7 @@ class Controle:
             v = json.load(flux)
         exiger((v["version"], v["etat"]) == (portable31.VERSION, portable31.ETAT) and not v["publie"] and not v["stable"], "statut ambigu")
         exiger(v["commit_source"] == portable31.git("rev-parse", "HEAD"), "le portable vient d'un autre commit")
-        officiels = {sha256(c) for c in portable31.fichiers(os.path.join(commun.portable(), "_internal", "python"))}
-        prives = portable31.chemins_prives(self.paquet, officiels)
+        prives = portable31.chemins_prives(self.paquet)
         exiger(not prives, "chemin privé dans : " + ", ".join(prives[:20]))
         for nom in ("LISEZ-MOI.txt", "LICENSE.txt", r"Licences\Qt\LGPL-3.0.txt", r"Licences\Qt\inventaires\pyside6-essentials-6.12.1.spdx.json",
                     r"Licences\pillow-13.0.0.dist-info\licenses\LICENSE", r"Licences\INVENTAIRE_DES_COMPOSANTS.md", r"Documents\GUIDE_UTILISATEUR.md", r"Licences\LBR-GPL-3.0.txt", r"Licences\rbsync-source.zip", portable31.EXE):

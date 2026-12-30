@@ -39,6 +39,16 @@ appelées par le workflow `performance31.yml`.
 | Defender tel qu'il est réglé | Exclusions de l'image retirées avant l'analyse |
 | `prioritaires.txt` protège les travaux de l'utilisateur | Liste vide : aucun autre travail |
 
+Trois protections propres à la CI, éprouvées par `tests/test_ci.py` et `tests/test_mesures.py` :
+
+- **Nom de session `runneradmin`** : admis dans trois fichiers publics seulement, nommés dans `portable31.py` avec leur chemin et leur empreinte, et
+  seulement sur un runner hébergé par GitHub.
+- **`verdict-31`** : dernier job, toujours exécuté. Il échoue si un job requis est sauté, annulé, incomplet ou en échec, ou si les preuves viennent d'un
+  autre commit ou d'un autre lancement. C'est le seul contrôle à rendre obligatoire sur `main`, avec l'option « branche à jour ». GitHub compte un job
+  sauté comme réussi : ne jamais exiger les deux autres jobs à sa place. Une autre étiquette que `qualifier-3.1` donne un verdict en échec.
+- **Dépendances du test du moteur** : version et empreinte dans `requirements-ci.txt`, `setuptools` compris. pip, qui les installe, est celui du Python
+  fourni par GitHub.
+
 Aucune étape n'est retirée. `performance3-final.yml` ne sert plus qu'aux branches de maintenance 3.0 et refuse des sources qui contiennent la 3.1.
 
 **Impossible sur un runner :** les essais dans Rekordbox ou Serato, et la fluidité sur un vrai écran.

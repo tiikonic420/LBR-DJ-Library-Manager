@@ -181,21 +181,33 @@ def lanceur(paquet):
     exiger(r.returncode == 0, "Lanceur : " + (r.stdout + r.stderr).decode("oem", "replace"))
 
 
-def chemins_prives(paquet, officiels=frozenset()):
+# Seuls fichiers du paquet où le nom de session des runners GitHub, « runneradmin », est admis : leurs auteurs publics les ont compilés sur ces machines.
+# Chemin exact dans le paquet, empreinte du ZIP officiel 3.0.1. Toute version nouvelle de ces fichiers demande de modifier cette liste.
+SITE = "_internal\\python\\Lib\\site-packages\\"
+NOM_PUBLIC = "runneradmin"
+FICHIERS_PUBLICS = {
+    SITE + "numpy-2.2.6.dist-info\\DELVEWHEEL": "d45cffce47c2d7e68f0f4d9be20037f150e5ab9288d447d198f8220d94b173b9",
+    SITE + "numpy\\__config__.py": "42e58fb0ac2538001595b66a6593efb0ca0f60a5cadf9482981c85bc9ff76caf",
+    SITE + "sqlcipher3\\_sqlite3.cp313-win_amd64.pyd": "91b55c364e42b3dee7f214afa385bcb3a1a4626acb592ebbcead744009ad3119"}
+
+
+def chemins_prives(paquet):
     """Nom de session Windows, nom du PC, dossiers de travail : recherchés dans tous les fichiers, en UTF-8 et en UTF-16.
 
-    Sur un runner GitHub, la session s'appelle « runneradmin », nom public que numpy et sqlcipher3 contiennent déjà parce qu'ils y ont été compilés. Là
-    seulement, ce nom est admis dans les fichiers dont l'empreinte est dans `officiels`. Les dossiers de travail restent interdits partout."""
-    session = [os.environ["USERNAME"], os.environ["COMPUTERNAME"], "\\Users\\" + os.environ["USERNAME"]]
-    dossiers = ["C:\\LBR-P31", "C:/LBR-P31", "E:\\LBR-P31", "E:\\Musique"]
+    Une seule tolérance, celle de FICHIERS_PUBLICS : sur un runner hébergé par GitHub, dans une session nommée « runneradmin », pour ce nom seulement.
+    Le nom de la machine et les dossiers de travail restent interdits partout, y compris dans ces fichiers."""
     coder = lambda mots: [m.lower().encode(c) for m in mots for c in ("utf-8", "utf-16-le")]
-    session, dossiers, hebergee = coder(session), coder(dossiers), commun.runner_heberge()
+    session = coder([os.environ["USERNAME"]])
+    interdits = coder([os.environ["COMPUTERNAME"], "C:\\LBR-P31", "C:/LBR-P31", "E:\\LBR-P31", "E:\\Musique"])
+    tolere = commun.runner_heberge() and os.environ["USERNAME"].lower() == NOM_PUBLIC
     trouves = []
     for chemin in fichiers(paquet):
+        relatif = os.path.relpath(chemin, paquet)
         with open(chemin, "rb") as flux:
             contenu = flux.read().lower()
-        if any(m in contenu for m in dossiers) or (any(m in contenu for m in session) and not (hebergee and sha256(chemin) in officiels)):
-            trouves.append(os.path.relpath(chemin, paquet))
+        public = tolere and FICHIERS_PUBLICS.get(relatif) == sha256(chemin)
+        if any(m in contenu for m in interdits) or (any(m in contenu for m in session) and not public):
+            trouves.append(relatif)
     return trouves
 
 
@@ -229,7 +241,7 @@ def construire(travail, sortie, qualification):
                 "sources": "code complet dans _internal\\app ; commit indiqué : celui de la construction" + (" par GitHub Actions" if qualification.get("ci_hebergee") else ", non présenté comme publié sur GitHub"), "publication_officielle": "non réalisée"}
     with open(os.path.join(paquet, "VERSIONS.json"), "w", encoding="utf-8") as flux:
         json.dump(versions, flux, ensure_ascii=False, indent=2)
-    prives = chemins_prives(paquet, {sha256(c) for c in fichiers(os.path.join(officiel, "_internal", "python"))})
+    prives = chemins_prives(paquet)
     exiger(not prives, "Chemins privés dans : " + ", ".join(prives[:20]))
     fautes = licences_manquantes(paquet)
     exiger(not fautes, "Licences : " + ", ".join(fautes[:20]))

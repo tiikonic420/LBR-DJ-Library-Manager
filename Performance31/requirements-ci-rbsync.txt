@@ -1,0 +1,2 @@
+# Sources de rbsync livrées dans ce dépôt. Construites avec le setuptools vérifié, sans environnement de construction téléchargé.
+./Licences/rbsync-source.zip --hash=sha256:04eff4f6153478a8de375ab45d2863418b2ecb37a264d7c07e2a60072eabf012

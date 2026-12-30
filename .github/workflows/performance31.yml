@@ -3,6 +3,8 @@ name: PERFORMANCE 3.1 qualification
 #   * demande de fusion vers main : ajouter l'étiquette « qualifier-3.1 » ;
 #   * commit publié sur main : lancement manuel (Run workflow).
 # Le portable proposé à la publication doit venir d'un lancement manuel sur le commit de main réellement publié.
+# Sur main, le contrôle à rendre obligatoire est « verdict-31 », et lui seul : GitHub compte un job sauté comme réussi, « verdict-31 » non.
+# Une autre étiquette donne donc un verdict en échec, jamais un verdict réussi sans qualification.
 on:
   pull_request:
     branches:
@@ -27,13 +29,21 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: '3.13'
-      - name: Install pinned dependencies and bundled rbsync source
-        run: |
-          python -m pip install -r Build/requirements-windows.txt
-          python -m pip install --no-deps Licences/rbsync-source.zip
+          python-version: '3.13.16'
+          architecture: x64
+      - name: Refuse a merge commit that does not contain the current head of the pull request
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python -B Performance31/verdict.py tete
+      - name: Install hash-locked dependencies
+        run: python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r Performance31/requirements-ci.txt
+      - name: Install the bundled rbsync source with the hash-locked setuptools
+        run: python -m pip --isolated install --no-index --no-deps --no-build-isolation --require-hashes -r Performance31/requirements-ci-rbsync.txt
+      - name: Check that no dependency is missing
+        run: python -m pip check
       - name: Syntax validation
         run: python -m compileall -q Sources_application Tests Application_Qt Performance31
       - name: RekordSync Engine 6 synthetic tests
@@ -44,6 +54,10 @@ jobs:
     needs: engine-cross-platform
     runs-on: windows-2025
     timeout-minutes: 120
+    outputs:                       # écrits par la dernière vérification seulement ; relus par verdict-31
+      commit: ${{ steps.preuves.outputs.commit }}
+      run: ${{ steps.preuves.outputs.run }}
+      portable_sha256: ${{ steps.preuves.outputs.portable_sha256 }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
@@ -102,6 +116,12 @@ jobs:
           if ($zip.Count -ne 1 -or $zip[0].Name -notmatch 'PERFORMANCE_3\.1') { throw 'Expected exactly one 3.1 portable ZIP' }
           & $env:LBR_PY -B -s -X utf8 Performance31/verifier_portable.py $zip[0].FullName C:\LBR-P31\v
           if ($LASTEXITCODE -ne 0) { throw 'Portable check failed' }
+      - name: Tie the evidence to this commit, this run and this ZIP
+        id: preuves
+        working-directory: C:\LBR-P31\publication
+        run: |
+          & $env:LBR_PY -B -s -X utf8 Performance31/verdict.py preuves C:\LBR-P31\q C:\LBR-P31\s C:\LBR-P31\v
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence is incomplete or belongs to another commit' }
       - name: Collect evidence
         if: always()
         run: |
@@ -126,3 +146,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+  verdict-31:
+    if: always()                   # s'exécute aussi quand un autre job est sauté, annulé ou en échec : c'est là qu'il doit échouer
+    needs: [engine-cross-platform, windows-qualification-31]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Every required qualification succeeded, for this commit and in this run
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I -B Performance31/verdict.py final
