@@ -16,6 +16,18 @@ BASE = r"C:\LBR-P31"
 OFFICIEL = "https://github.com/tiikonic420/LBR-DJ-Library-Manager/releases/download/v3.0.1/"
 
 
+SITES = ("github.com", "release-assets.githubusercontent.com", "pypi.org", "files.pythonhosted.org", "api.osv.dev")
+
+
+def certificats():
+    """Windows n'ajoute un certificat racine à son magasin qu'au premier usage, et Python n'en déclenche pas l'ajout. Le curl de Windows, lui, le fait :
+    chaque site est donc visité une fois. Aucun contrôle n'est désactivé : si un certificat manque encore, le téléchargement échoue."""
+    curl = os.path.join(os.environ["SystemRoot"], "System32", "curl.exe")
+    for site in SITES:
+        r = subprocess.run([curl, "--silent", "--show-error", "--head", "--max-time", "30", "--output", "NUL", f"https://{site}/"], capture_output=True)
+        print(site, "certificat vérifié par Windows" if r.returncode == 0 else r.stderr.decode("oem", "replace").strip())
+
+
 def telecharger(url, cible, empreinte, sha256):
     os.makedirs(os.path.dirname(cible), exist_ok=True)
     provisoire = cible + ".partiel"
@@ -39,6 +51,7 @@ def main():
     subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", depot, copie], check=True)
     subprocess.run(["git", "-C", copie, "checkout", "--quiet", "--detach", os.environ["GITHUB_SHA"]], check=True)
 
+    certificats()
     zip_301 = os.path.join(BASE, "portable-3.0.1", os.path.basename(portable31.ZIP_301))
     telecharger(OFFICIEL + os.path.basename(zip_301), zip_301, commun.SHA256_PORTABLE, portable31.sha256)
     with zipfile.ZipFile(zip_301) as z:
