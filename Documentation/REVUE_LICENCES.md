@@ -35,6 +35,24 @@
 - vcruntime140, vcruntime140_1 et msvcp140 de NumPy : bibliothèques d'exécution système Microsoft, distinctes du code GPL LBR. Les conditions de redistribution Windows s'appliquent ; les avis ne doivent pas être supprimés. Aucun droit de signature de ces DLL n'est revendiqué.
 - FFmpeg 9.0.2 : outil des tests CI, absent du manifeste du MSI examiné ; ne pas l'ajouter silencieusement au paquet. Une future redistribution de FFmpeg nécessiterait une revue distincte de sa configuration et de ses sources.
 
+## Complément PERFORMANCE 3.1 — interface Qt
+
+Revue du 27 décembre 2026, limitée au portable 3.1. Les sections précédentes décrivent le MSI du 2 novembre 2026 et ne sont pas modifiées.
+
+| Distribution | Version | Licence / périmètre |
+| --- | --- | --- |
+| PySide6-Essentials | 6.12.1 | LGPL-3.0-only, choisie parmi LGPL-3.0, GPL-2.0, GPL-3.0 et licence commerciale |
+| shiboken6 | 6.12.1 | LGPL-3.0-only, même choix |
+| Qt (Core, Gui, Widgets et quatre greffons) | 6.12.1 | LGPL-3.0-only ; composants tiers intégrés sous leurs propres licences |
+
+- **Provenance :** deux paquets officiels de PyPI, dont le SHA-256 est épinglé dans `Performance31/portable31.py`. Aucune modification. Seuls les fichiers utiles sont livrés.
+- **Compatibilité :** la LGPL-3.0 se combine avec le code GPL-3.0-or-later de LBR.
+- **Obligations LGPL :** textes LGPL-3.0 et GPL-3.0 joints ; bibliothèques en fichiers séparés, que l'utilisateur peut remplacer ; adresses des sources données dans `Licences\Qt\LISEZ-MOI-QT.txt`.
+- **Composants tiers intégrés à Qt Core et Qt Gui :** notamment FreeType (FTL), HarfBuzz (MIT), libjpeg-turbo (IJG et BSD-3-Clause), libpng, zlib, PCRE2 (BSD-3-Clause), MD4C (MIT), TinyCBOR (MIT), double-conversion (BSD-3-Clause), données Unicode. Relevé fait sur la page officielle de Qt. Les inventaires (SBOM) fournis dans les paquets ne les citent pas.
+- **À compléter avant une distribution publique :** joindre au portable les textes de licence de ces composants. Ceux de FreeType, HarfBuzz, libjpeg-turbo et libpng sont déjà présents avec Pillow ; les autres ne sont donnés que par lien.
+- **Bibliothèques d'exécution Microsoft** livrées avec Qt et shiboken6 : mêmes règles que celles de NumPy, ci-dessus.
+- **Pillow :** le portable 3.1 contient la version 13.0.0, comme le portable 3.0.1, et non la 12.3.0 du tableau précédent. Sa notice 13.0.0 est livrée avec elle.
+
 ## Décision et limites
 
 Publication du code préparée sous GPL-3.0-or-later avec les notices tierces conservées. Le MSI existant est accompagné des notices complémentaires et de l'archive des sources dans le paquet de première publication. Ne pas publier le MSI seul en perdant ces compléments. Les notices seront intégrées automatiquement au prochain build par la copie existante de Licences ; aucune source applicative n'est modifiée ici.
@@ -51,5 +69,7 @@ Sources de référence :
 - https://github.com/openssl/openssl/blob/openssl-3.5.9/LICENSE.txt
 - https://github.com/openssl/openssl/blob/openssl-3.6.0/LICENSE.txt
 - https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
+- https://doc.qt.io/qt-6/licenses-used-in-qt.html
+- https://doc.qt.io/qt-6/licensing.html
 
 Les journaux Windows, les bibliothèques musicales et les preuves privées du poste ne sont pas des fichiers de release et ne doivent pas être publiés.

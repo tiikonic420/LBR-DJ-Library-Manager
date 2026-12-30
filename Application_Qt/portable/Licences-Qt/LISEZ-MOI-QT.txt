@@ -1,0 +1,19 @@
+QT ET PYSIDE6 DANS CE LOGICIEL
+
+PERFORMANCE 3.1 utilise Qt 6.12.1, PySide6-Essentials 6.12.1 et shiboken6 6.12.1 (The Qt Company et contributeurs)
+sous licence GNU LGPL version 3 (LGPL-3.0.txt, qui complète la GPL version 3 : ..\LBR-GPL-3.0.txt).
+
+- Les bibliothèques sont livrées sans aucune modification, en fichiers séparés, dans
+  _internal\python\Lib\site-packages\PySide6 et shiboken6. Seules celles dont le logiciel se sert sont présentes.
+- Tu peux les remplacer par une autre version compatible : il suffit de remplacer ces fichiers.
+- Les inventaires fournis avec les paquets Qt sont dans le dossier « inventaires », à côté de ce fichier. Ils décrivent les paquets d'origine
+  complets, dont une partie seulement est livrée ici, et ne citent pas les composants tiers intégrés à Qt.
+- Composants tiers intégrés à Qt Core et Qt Gui, d'après la page officielle de Qt :
+    FreeType, HarfBuzz, libjpeg-turbo, libpng, zlib, PCRE2, MD4C, TinyCBOR, double-conversion, BLAKE2, SHA-3, données Unicode (UCD, CLDR),
+    pixman, Emoji Segmenter, Vulkan et D3D12 Memory Allocator, et d'autres plus petits.
+    Liste complète, versions et textes de licence : https://doc.qt.io/qt-6/licenses-used-in-qt.html (sections Qt Core et Qt GUI)
+  Le fichier ..\pillow-12.3.0.dist-info\licenses\LICENSE contient aussi les textes de FreeType, HarfBuzz, libjpeg-turbo et libpng.
+  Ce logiciel utilise en partie le travail de l'équipe FreeType (https://freetype.org) et de l'Independent JPEG Group.
+- Code source :
+    Qt       https://download.qt.io/official_releases/qt/6.12/6.12.1/
+    PySide6  https://download.qt.io/official_releases/QtForPython/pyside6/
