@@ -26,7 +26,7 @@ class Comparaison(unittest.TestCase):
                "LBR_PORTABLE_APP": APP_301}
 
         def etape(*arguments):
-            code = essai.executer(os.path.join(ICI, "scenario_comparaison.py"), *arguments, env=env, bureau=bureau, delai=40)
+            code = essai.executer(os.path.join(ICI, "scenario_comparaison.py"), *arguments, env=env, bureau=bureau, delai=100)    # 10 s seul ; l'ancienne interface ralentit beaucoup sous charge
             self.assertEqual(code, 0, f"{arguments} : {essai.sortie()[-4000:]}")
         etape("creer")
         for version in ("3.1", "3.0.1"):

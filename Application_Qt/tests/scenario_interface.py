@@ -222,7 +222,8 @@ class Interface(unittest.TestCase):
             clic(self.f.choix_theme[nom])
             application.processEvents()
             image = self.f.grab().toImage()
-            self.assertEqual(image.pixelColor(125, image.height() - 120).name(), theme.COULEURS[nom]["side"])
+            # Marge gauche du menu (14 pixels), toujours vide. Plus à droite, un petit écran agrandi à 200 % peut y placer un bouton.
+            self.assertEqual(image.pixelColor(4, image.height() // 2).name(), theme.COULEURS[nom]["side"])
 
     def test_contraste_des_textes(self):
         def luminance(couleur):
