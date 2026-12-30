@@ -13,7 +13,22 @@ Validation réelle par le Product Owner sur son environnement de test ; ce n'est
 garantie de compatibilité avec toutes les configurations. Le transfert des Beatgrids entre
 Rekordbox et Serato n'est pas implémenté.
 
-## Démarrer
+## Version candidate : PERFORMANCE 3.1.0 RC1
+
+La 3.1 remplace l'interface par une interface Qt (PySide6), plus fluide, et fait passer toutes les écritures par un service de protection séparé. Les moteurs
+restent ceux de la 3.0.1. **C'est une candidate, pas une version stable** : elle n'a pas été essayée sur de vraies bibliothèques DJ.
+
+- [Notes de version](Documentation/PERFORMANCE31/NOTES_DE_VERSION_3.1.0-RC1.md)
+- [Compatibilité et limites](Documentation/PERFORMANCE31/COMPATIBILITE_ET_LIMITES.md)
+- [Guide utilisateur](Documentation/PERFORMANCE31/GUIDE_UTILISATEUR.md)
+- [Migration depuis la 3.0.1](Documentation/PERFORMANCE31/MIGRATION_DEPUIS_3.0.1.md)
+- [Sauvegarde et retour arrière](Documentation/PERFORMANCE31/SAUVEGARDE_ET_RETOUR_ARRIERE.md)
+- [Inventaire des composants et licences](Application_Qt/portable/INVENTAIRE_DES_COMPOSANTS.md)
+- [Journal des modifications](CHANGELOG.md)
+
+Code : `Application_Qt` (interface et service), `Performance31` (tests, construction, contrôles). Construction : [chaîne de la 3.1](Performance31/docs/CHAINE_LOCALE.md).
+
+## Démarrer avec la version stable 3.0.1
 
 1. Télécharger `LBR_DJ_Library_Manager_PERFORMANCE_3.0.1_Windows_x64.zip` et son fichier
    `.sha256` depuis la page Releases du dépôt, vérifier l'empreinte.

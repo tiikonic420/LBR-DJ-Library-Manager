@@ -3,11 +3,15 @@ le Python du portable et le dossier préparé ici. Rien n'est installé, désact
 
     bac_a_sable.py DOSSIER_NEUF
 
+Sur un runner GitHub, il n'y a pas de Bac à sable : la machine est elle-même jetable et administrateur. Les mêmes commandes y sont exécutées directement, dans
+les mêmes dossiers, avec les mêmes exigences.
+
 * les deux suites historiques qui créent des liens symboliques, complètes et non modifiées : aucun de leurs tests ne doit être ignoré ;
 * les écritures de la 3.1 sur de vrais volumes exFAT, FAT32 et NTFS, puis réellement pleins (Application_Qt/tests/scenario_disques.py)."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +30,7 @@ WSB = """<Configuration><Networking>Disable</Networking><VGpu>Disable</VGpu><Cli
 </MappedFolders><LogonCommand><Command>cmd.exe /c C:\\entree\\lancer.cmd</Command></LogonCommand></Configuration>"""
 
 
-def _commandes():
+def _commandes(eteindre=True):
     lignes = ["@echo off", "whoami /priv > C:\\sortie\\identite.txt", "ver >> C:\\sortie\\identite.txt", "mkdir C:\\t\\d", "tar -xf C:\\entree\\depot.tar -C C:\\t\\d",
               "set PYTHONIOENCODING=utf-8", "set PYTHONDONTWRITEBYTECODE=1", "set PYTHONPATH=C:\\t\\d\\Application_Qt", "cd /d C:\\t\\d",
               "diskpart /s C:\\entree\\disques.txt > C:\\sortie\\diskpart.log 2>&1"]
@@ -37,7 +41,7 @@ def _commandes():
     for nom, (fichier, _n) in SUITES.items():
         lignes += [f"mkdir C:\\t\\{nom}", *(f"set {v}=C:\\t\\{nom}" for v in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")),
                    f"C:\\py\\python.exe {fichier.replace('/', chr(92))} -v > C:\\sortie\\{nom}.log 2>&1", f"echo %ERRORLEVEL% > C:\\sortie\\{nom}.code"]
-    return "\r\n".join([*lignes, "echo fini > C:\\sortie\\fini.txt", "shutdown /s /t 2", ""])
+    return "\r\n".join([*lignes, "echo fini > C:\\sortie\\fini.txt", *(["shutdown /s /t 2"] if eteindre else []), ""])
 
 
 def _disques():
@@ -53,9 +57,25 @@ def _actif():
     return "windowssandbox" in r
 
 
+def _directement(dossier, entree, sortie):
+    """Runner GitHub seulement. `entree` et `sortie` sont recopiés aux emplacements du bac à sable ; le script est le même, sans l'arrêt de la machine."""
+    commun_c = {r"C:\entree": entree, r"C:\py": os.path.dirname(commun.python())}
+    if not commun.runner_heberge() or any(os.path.exists(c) for c in (*commun_c, r"C:\sortie", r"C:\t", *(v + "\\" for v in VOLUMES.values()))):
+        raise RuntimeError("exécution directe réservée à un runner GitHub neuf")
+    for cible, source in commun_c.items():
+        shutil.copytree(source, cible)
+    os.makedirs(r"C:\sortie"), os.makedirs(r"C:\t")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("LBR_", "PYTHON", "GITHUB_", "RUNNER_", "ACTIONS_"))}
+    subprocess.run(["cmd.exe", "/c", r"C:\entree\lancer.cmd"], env=env, timeout=DELAI, check=False)
+    shutil.copytree(r"C:\sortie", sortie, dirs_exist_ok=True)
+    if not os.path.exists(os.path.join(sortie, "fini.txt")):
+        raise RuntimeError("les commandes ne sont pas allées jusqu'au bout")
+
+
 def executer(dossier):
     os.makedirs(dossier)                                     # toujours neuf
-    if _actif():
+    direct = commun.runner_heberge()
+    if not direct and _actif():
         raise RuntimeError("un Bac à sable Windows est déjà ouvert : il n'est pas touché, relance après l'avoir fermé")
     sys.path.insert(0, os.path.join(commun.APPLICATION_QT, "tests"))
     import test_ecritures as T
@@ -63,9 +83,12 @@ def executer(dossier):
     os.makedirs(os.path.join(entree, "modeles")), os.makedirs(sortie)
     T.fabriquer(os.path.join(entree, "modeles"), NOMS)
     subprocess.run(["git", "-C", commun.DEPOT, "archive", "-o", os.path.join(entree, "depot.tar"), "HEAD"], check=True)
-    for nom, texte in (("lancer.cmd", _commandes()), ("disques.txt", _disques())):
+    for nom, texte in (("lancer.cmd", _commandes(not direct)), ("disques.txt", _disques())):
         with open(os.path.join(entree, nom), "w", encoding="ascii", newline="") as flux:
             flux.write(texte)
+    if direct:
+        _directement(dossier, entree, sortie)
+        return analyser(entree, sortie, T)
     wsb = os.path.join(dossier, "essai.wsb")
     with open(wsb, "w", encoding="utf-8") as flux:
         flux.write(WSB.format(python=os.path.dirname(commun.python()), entree=entree, sortie=sortie))

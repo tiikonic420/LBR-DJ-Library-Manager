@@ -20,6 +20,12 @@ APPLICATION_QT = os.path.join(DEPOT, "Application_Qt")
 PAQUETS_QT = os.path.join(BASE, "env-qt", "site")          # PySide6-Essentials, installé hors de Windows
 
 
+def runner_heberge():
+    """Machine jetable de GitHub Actions. Un PC n'en remplit jamais les trois conditions par accident."""
+    e = os.environ
+    return e.get("GITHUB_ACTIONS") == "true" and e.get("RUNNER_ENVIRONMENT") == "github-hosted" and bool(e.get("GITHUB_RUN_ID"))
+
+
 def portable():
     """Racine du portable officiel 3.0.1 extrait dans le dossier de test."""
     choix = os.environ.get("LBR_P31_PORTABLE")

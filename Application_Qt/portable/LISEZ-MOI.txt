@@ -1,5 +1,6 @@
-LBR DJ LIBRARY MANAGER — PERFORMANCE 3.1 FINAL LOCAL 4
-Version finale locale, non publiée et non signée. Ses écritures sont qualifiées sur des bibliothèques de test, pas encore sur de vraies bibliothèques.
+LBR DJ LIBRARY MANAGER — PERFORMANCE 3.1.0 RC1
+Version candidate, non signée. Ce n'est pas une version stable. Ses écritures sont qualifiées sur des bibliothèques de test, pas encore sur de
+vraies bibliothèques DJ.
 
 LANCER
 1. Extrais tout le contenu du ZIP : clic droit, « Extraire tout ». Le Bureau convient. N'ouvre pas le logiciel depuis le ZIP.
@@ -7,6 +8,10 @@ LANCER
 3. Windows peut afficher un avertissement SmartScreen, car le logiciel n'est pas signé.
    Si le « Contrôle intelligent des applications » de Windows est activé, il bloque le logiciel dès le lancement, avec ou sans Internet, car il refuse
    les programmes non signés. Rien n'est alors écrit. Ne désactive pas cette protection pour LBR : cette version n'est pas faite pour ce PC.
+
+CONFIGURATION ESSAYÉE
+- Windows 11 x64, sur l'ordinateur de test. Windows 10 n'est pas qualifié.
+- Serato DJ Pro 5.2.0, pour les essais décrits dans les notes de version. Les autres versions, dont Serato 3 et 4, n'ont pas été vérifiées.
 
 PREMIER ESSAI CONSEILLÉ
 1. Travaille d'abord sur une copie de ta bibliothèque, jamais sur l'originale.
@@ -27,31 +32,22 @@ CHOISIR LE BON DOSSIER SERATO
 4. Après un transfert, ouvre Serato et vérifie tes playlists. Si elles semblent vides, ferme-le complètement et rouvre-le une fois.
    « FICHIERS IDENTIQUES » veut dire que le fichier de la playlist est à jour, pas que Serato l'affiche.
 5. FLAC : pour qu'un FLAC reçoive ses Hot Cues, pose d'abord un Hot Cue dessus dans Serato, puis ferme Serato. L'ouvrir ne suffit pas.
-Essais réalisés avec Serato DJ Pro 5.2.0 seulement. Les autres versions, dont Serato 3 et 4, n'ont pas été vérifiées.
 
-METTRE À JOUR DEPUIS UNE FINAL LOCAL PRÉCÉDENTE (OU UNE RC)
+LIMITES
+- Vers Serato, ne sont pas transférés : Beatgrids, Memory Cues, marqueurs des WAV et des M4A. Huit boucles au maximum par morceau.
+- Les pochettes des fichiers OGG et Opus ne peuvent pas être modifiées : l'écriture échoue et le fichier reste intact.
+- La liste complète est dans Documents\COMPATIBILITE_ET_LIMITES.md.
+
+METTRE À JOUR DEPUIS UNE VERSION DE TEST 3.1 (FINAL LOCAL)
 1. Ferme l'ancienne version, ainsi que Rekordbox et Serato.
 2. Extrais ce ZIP dans un nouveau dossier, sans écraser l'ancien, puis lance la nouvelle version.
 3. Réglages, index, historique et sauvegardes sont retrouvés : les versions 3.1 partagent le même profil. Garde l'ancien dossier quelque temps.
-   Si ton dossier Serato enregistré n'est pas celui que Serato lit, la nouvelle version l'indique et bloque le transfert jusqu'à ton choix.
+Depuis la 3.0.1 : Documents\MIGRATION_DEPUIS_3.0.1.md.
 
 REVENIR EN ARRIÈRE
-- Vers une FINAL LOCAL précédente ou la RC3 : ferme cette version et relance l'ancien dossier. Réglages et sauvegardes restent utilisables.
+- Vers une FINAL LOCAL : ferme cette version et relance l'ancien dossier. Réglages et sauvegardes restent utilisables.
 - Vers la 3.0.1 : elle a son propre profil et retrouve ses réglages. Elle ne voit pas les sauvegardes de la 3.1 : restaure-les d'abord depuis la 3.1.
 - Changer de version n'annule pas les écritures déjà faites. Pour cela : Sauvegardes et récupération, puis Restaurer.
-
-NOUVEAU DANS CETTE VERSION
-- Rekordbox → Serato : le bon dossier _Serato_ est trouvé et proposé, même si le dossier Musique de Windows a été déplacé.
-- Un dossier que Serato ignorerait, ou dans lequel il n'a pas encore créé sa bibliothèque, est refusé avant tout transfert.
-- « IDENTIQUE » devient « FICHIERS IDENTIQUES », et la consigne pour les FLAC est corrigée.
-
-AJOUTÉ PAR LA FINAL LOCAL 3
-- Documents de licence corrigés.
-
-AJOUTÉ PAR LA FINAL LOCAL 2
-- Historique : « Supprimer la sélection… » et « Vider l'historique… ». Ctrl + clic ou Maj + clic pour choisir plusieurs lignes.
-- Seule la liste des tâches terminées est effacée, après confirmation et sans retour possible. Sauvegardes, journaux de récupération, morceaux et
-  bibliothèques Rekordbox et Serato ne sont pas touchés. Une opération en cours, ou interrompue et non résolue, n'est jamais supprimée.
 
 TES DONNÉES
 - Réglages, index, journaux et sauvegardes : %LOCALAPPDATA%\LBR-PERFORMANCE-3.1
@@ -64,7 +60,10 @@ EN CAS DE PROBLÈME
 - Paramètres > À propos > Diagnostic d'installation.
 
 VÉRIFIER LE PAQUET
-SHA256_FICHIERS.txt donne l'empreinte de chaque fichier. VERSIONS.json donne le commit exact d'origine.
+SHA256_FICHIERS.txt donne l'empreinte de chaque fichier. VERSIONS.json donne le commit exact de construction et dit s'il est publié.
 
-Licence : GPL-3.0-or-later (LICENSE.txt). Le code source est dans _internal\app. Composants tiers : dossier Licences.
+DOCUMENTS
+Dossier Documents : guide, migration, sauvegarde et retour arrière, compatibilité et limites, notes de version.
+
+Licence : GPL-3.0-or-later (LICENSE.txt). Le code source est dans _internal\app. Composants tiers : Licences\INVENTAIRE_DES_COMPOSANTS.md.
 Logiciel indépendant, ni édité ni approuvé par AlphaTheta/Pioneer DJ ou Serato.

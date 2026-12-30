@@ -1,6 +1,7 @@
 # Chaîne locale de la 3.1
 
-Elle remplace GitHub Actions pendant que le quota est épuisé, mais **n'en a pas la valeur** : elle s'exécute sur un seul PC, celui du développement.
+Lancée sur un PC, elle **n'a pas la valeur** de GitHub Actions : elle s'exécute sur un seul ordinateur, celui du développement. Les mêmes commandes sont
+appelées par le workflow `performance31.yml`.
 
 | Étape | Commande (Python du portable officiel, options `-B -s -X utf8`) |
 |---|---|
@@ -23,13 +24,21 @@ Elle remplace GitHub Actions pendant que le quota est épuisé, mais **n'en a pa
 - Aucun chemin du paquet ne dépasse 110 caractères. Le ZIP est extrait par le moteur de l'explorateur Windows, dans des dossiers aussi longs qu'un Bureau
   et qu'un Bureau OneDrive d'entreprise, puis comparé fichier par fichier.
 - Une vulnérabilité connue bloque tout, sauf si le code en cause est retiré du paquet et que rien ne s'en sert.
-- La chaîne de la 3.0.1 (`.github`, `Build`, `Tests`) est inchangée ; ses 27 suites sont exécutées telles quelles.
+- `Sources_application`, `Build`, `Tests` et `Licences` sont inchangés depuis la 3.0.1 ; ses 27 suites sont exécutées telles quelles.
+- Chaque texte de licence cité par l'inventaire doit exister, et chaque paquet Python livré doit y figurer.
 
-## À prévoir sur GitHub, après ton accord et le retour du quota
+## Sur GitHub
 
-1. Un workflow séparé pour la 3.1, qui appelle ces trois commandes. Le workflow actuel ne doit pas être modifié.
-2. Le runner devra d'abord recevoir le ZIP officiel 3.0.1 et les deux paquets Qt, tous vérifiés par leur empreinte.
-3. Le runner est administrateur : les deux tests de liens symboliques pourront s'y exécuter directement.
-4. Le Bac à sable Windows n'existe pas sur Windows Server, donc pas sur un runner GitHub : cette étape devra y être remplacée par l'exécution directe des deux
-   suites. `qualifier.py` devra accepter ce cas sans affaiblir la règle locale. Ce travail reste à faire et à essayer.
-5. Avant tout envoi : l'historique Git local ne doit jamais être envoyé. Seul un dépôt neuf, avec l'état final, peut l'être.
+Écrit, **jamais exécuté** à ce jour. Rien ne se lance automatiquement : il faut l'étiquette `qualifier-3.1` sur une demande de fusion, ou un lancement manuel.
+
+| Sur le PC | Sur un runner GitHub |
+|---|---|
+| Portable 3.0.1, paquets Qt et ffmpeg déjà présents | `preparer_runner.py` les télécharge et vérifie leur empreinte |
+| Branche `release/3.1.0-rc1`, envoi vers GitHub neutralisé | Commit demandé, aucun identifiant GitHub dans le dépôt |
+| Bac à sable Windows pour les liens symboliques et les vrais volumes | Mêmes commandes, exécutées directement : la machine est jetable et administrateur |
+| Defender tel qu'il est réglé | Exclusions de l'image retirées avant l'analyse |
+| `prioritaires.txt` protège les travaux de l'utilisateur | Liste vide : aucun autre travail |
+
+Aucune étape n'est retirée. `performance3-final.yml` ne sert plus qu'aux branches de maintenance 3.0 et refuse des sources qui contiennent la 3.1.
+
+**Impossible sur un runner :** les essais dans Rekordbox ou Serato, et la fluidité sur un vrai écran.

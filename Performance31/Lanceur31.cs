@@ -4,13 +4,14 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
-[assembly: AssemblyTitle("LBR DJ Library Manager 3.1 FINAL (locale)")]
+[assembly: AssemblyTitle("LBR DJ Library Manager — PERFORMANCE 3.1.0 RC1")]
 [assembly: AssemblyCompany("LBR Software")]
 [assembly: AssemblyProduct("LBR DJ Library Manager")]
-[assembly: AssemblyDescription("PERFORMANCE 3.1 FINAL locale, non publiée")]
-[assembly: AssemblyVersion("3.1.0.5")]
-[assembly: AssemblyFileVersion("3.1.0.5")]
-[assembly: AssemblyInformationalVersion("3.1 FINAL LOCAL 4")]
+[assembly: AssemblyDescription("LBR DJ Library Manager — PERFORMANCE 3.1.0 RC1 (candidate)")]
+[assembly: AssemblyCopyright("Copyright © 2026 LBR Software. GPL-3.0-or-later.")]
+[assembly: AssemblyVersion("3.1.0.6")]
+[assembly: AssemblyFileVersion("3.1.0.6")]
+[assembly: AssemblyInformationalVersion("3.1.0-rc1")]
 // Même principe que le lanceur de la 3.0.1. Verrou et profil différents : les deux versions ne partagent rien.
 internal static class Lanceur {
     const string Titre = "LBR DJ Library Manager 3.1";

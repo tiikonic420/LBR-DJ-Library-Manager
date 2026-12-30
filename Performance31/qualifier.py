@@ -1,4 +1,4 @@
-"""P31 — chaîne locale de validation de la 3.1. Ce n'est PAS une validation GitHub Actions.
+"""P31 — chaîne de validation de la 3.1. Lancée sur un PC, ce n'est PAS une validation GitHub Actions.
 
     qualifier.py DOSSIER_NEUF            toutes les étapes, sur le dernier commit ; écrit resume.json et les journaux
 
@@ -38,11 +38,20 @@ class Incomplet(Exception):
     pass
 
 
+BRANCHE = "release/3.1.0-rc1"
+WORKFLOWS_31 = {".github/workflows/performance3-final.yml", ".github/workflows/performance31.yml"}
+
+
 def depot_propre(_d):
+    """Sur un PC : la bonne branche, et aucun envoi possible. Sur un runner GitHub : le commit demandé, et aucun identifiant d'envoi dans le dépôt."""
     portable31.exiger(not portable31.git("status", "--porcelain", "--untracked-files=no"), "fichiers suivis modifiés")
-    portable31.exiger(portable31.git("rev-parse", "--abbrev-ref", "HEAD") == "feature/performance-3.1", "mauvaise branche")
+    if commun.runner_heberge():
+        portable31.exiger(portable31.git("rev-parse", "HEAD") == os.environ["GITHUB_SHA"], "ce n'est pas le commit demandé")
+        portable31.exiger("extraheader" not in portable31.git("config", "--list").lower(), "un identifiant GitHub est resté dans le dépôt")
+        return {"commit_demande": os.environ["GITHUB_SHA"], "identifiant_github": "aucun"}
+    portable31.exiger(portable31.git("rev-parse", "--abbrev-ref", "HEAD") == BRANCHE, "mauvaise branche")
     portable31.exiger("INTERDIT" in portable31.git("remote", "get-url", "--push", "origin"), "l'envoi vers GitHub n'est pas neutralisé")
-    return {"branche": "feature/performance-3.1", "envoi_github": "neutralisé"}
+    return {"branche": BRANCHE, "envoi_github": "neutralisé"}
 
 
 def dependances(_d):
@@ -68,11 +77,13 @@ def provenance(_d):
 
 def integrite(_d):
     """Moteurs et tests historiques : identiques à la publication 3.0.1, d'après Git et d'après le portable officiel."""
-    changes = portable31.git("diff", "--name-only", commun.REFERENCE, "HEAD", "--", "Sources_application", "Tests", "Performance", "Performance2", "Build", "Licences",
-                             ".github", "LICENSE")
+    changes = portable31.git("diff", "--name-only", commun.REFERENCE, "HEAD", "--", "Sources_application", "Tests", "Performance", "Performance2", "Build", "Licences", "LICENSE")
     if changes:
         raise Echec("fichiers historiques modifiés : " + changes)
-    return {"reference": commun.REFERENCE, "dossiers": "Sources_application, Tests, Performance, Performance2, Build, Licences, .github", "differences": 0}
+    autres = set(portable31.git("diff", "--name-only", commun.REFERENCE, "HEAD", "--", ".github").splitlines()) - WORKFLOWS_31
+    if autres:
+        raise Echec("workflows modifiés sans être prévus : " + ", ".join(sorted(autres)))
+    return {"reference": commun.REFERENCE, "dossiers": "Sources_application, Tests, Performance, Performance2, Build, Licences, LICENSE", "differences": 0}
 
 
 def syntaxe(_d):
@@ -183,7 +194,8 @@ def main(dossier):
     actifs = conditions.travaux_prioritaires()
     if actifs:
         sys.exit("Travail prioritaire en cours, rien n'est lancé : " + " ; ".join(actifs))
-    resume = {"nature": "validation locale, CI hébergée non exécutée", "commit": portable31.git("rev-parse", "HEAD"), "debut": time.strftime("%Y-%m-%d %H:%M:%S"),
+    ci = commun.runner_heberge() and f"run {os.environ['GITHUB_RUN_ID']}, essai {os.environ['GITHUB_RUN_ATTEMPT']}"
+    resume = {"nature": "validation sur un runner GitHub" if ci else "validation locale, CI hébergée non exécutée", "ci_hebergee": ci or None, "commit": portable31.git("rev-parse", "HEAD"), "debut": time.strftime("%Y-%m-%d %H:%M:%S"),
               "complete": False, "etapes": []}
     for nom, etape in ETAPES:
         depart = time.perf_counter()

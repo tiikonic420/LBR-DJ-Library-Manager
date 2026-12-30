@@ -1,4 +1,4 @@
-"""P31 — contrôle du portable FINAL tel que livré : le ZIP est extrait dans un dossier neuf, puis essayé.
+"""P31 — contrôle du portable tel que livré : le ZIP est extrait dans un dossier neuf, puis essayé.
 
     verifier_portable.py CHEMIN_DU_ZIP DOSSIER_NEUF
 
@@ -49,12 +49,14 @@ class Controle:
     def contenu(self):
         with open(os.path.join(self.paquet, "VERSIONS.json"), encoding="utf-8") as flux:
             v = json.load(flux)
-        exiger(v["etat"] == "FINAL locale non publiée" and not v["publie"] and not v["stable"], "statut ambigu")
+        exiger((v["version"], v["etat"]) == (portable31.VERSION, portable31.ETAT) and not v["publie"] and not v["stable"], "statut ambigu")
         exiger(v["commit_source"] == portable31.git("rev-parse", "HEAD"), "le portable vient d'un autre commit")
         exiger(not portable31.chemins_prives(self.paquet), "chemin privé dans le paquet")
         for nom in ("LISEZ-MOI.txt", "LICENSE.txt", r"Licences\Qt\LGPL-3.0.txt", r"Licences\Qt\inventaires\pyside6-essentials-6.12.1.spdx.json",
-                    r"Licences\pillow-12.3.0.dist-info\licenses\LICENSE", r"Licences\LBR-GPL-3.0.txt", r"Licences\rbsync-source.zip", portable31.EXE):
+                    r"Licences\pillow-13.0.0.dist-info\licenses\LICENSE", r"Licences\INVENTAIRE_DES_COMPOSANTS.md", r"Documents\GUIDE_UTILISATEUR.md", r"Licences\LBR-GPL-3.0.txt", r"Licences\rbsync-source.zip", portable31.EXE):
             exiger(os.path.isfile(os.path.join(self.paquet, nom)), "absent : " + nom)
+        fautes = portable31.licences_manquantes(self.paquet)
+        exiger(not fautes, "licences : " + ", ".join(fautes[:20]))
         retires = [n for _, noms in portable31.RETIRES.values() for n in noms if os.path.exists(os.path.join(os.path.dirname(self.python), "Lib", "site-packages", n))]
         exiger(not retires, f"code vulnérable livré : {retires}")
         moteurs = os.path.join(self.paquet, "_internal", "app", "Sources_application")

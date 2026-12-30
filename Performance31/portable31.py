@@ -1,4 +1,4 @@
-"""P31 — portable FINAL local, reconstruit de zéro et sans téléchargement.
+"""P31 — portable 3.1.0 RC1, reconstruit de zéro et sans téléchargement.
 
     portable31.py DOSSIER_DE_TRAVAIL DOSSIER_DE_SORTIE --qualification resume.json
 
@@ -27,7 +27,8 @@ import commun
 ICI = os.path.dirname(os.path.abspath(__file__))
 # Windows et son explorateur refusent un chemin de plus de 259 caractères, et « Extraire tout » ajoute un dossier au nom du ZIP. La RC2, dont le
 # long nom comptait deux fois, dépassait cette limite depuis le Bureau (BUG-001).
-NOM, DOSSIER = "LBR_PERFORMANCE_3.1_FINAL_LOCAL_4_x64", "LBR_3.1_FINAL_4"         # le ZIP, puis le dossier qu'il contient
+NOM, DOSSIER = "LBR_DJ_Library_Manager_PERFORMANCE_3.1.0_RC1_Windows_x64", "LBR_3.1.0_RC1"         # le ZIP, puis le dossier qu'il contient
+VERSION, ETAT = "PERFORMANCE 3.1.0 RC1", "candidate, version non stable"
 CHEMIN_WINDOWS, CHEMIN_MAX = 259, 110                          # `CHEMIN_MAX` : à partir du dossier du logiciel
 PARENT_MAX = CHEMIN_WINDOWS - CHEMIN_MAX - len(NOM) - len(DOSSIER) - 3      # longueur du dossier où l'utilisateur peut extraire
 EXE = "LBR_DJ_Library_Manager_3.1.exe"
@@ -113,18 +114,23 @@ def application(paquet):
     """Le code vient du commit, par `git archive`."""
     app = os.path.join(paquet, "_internal", "app")
     with tarfile.open(fileobj=io.BytesIO(git("archive", "HEAD", "Application_Qt/lbr_qt", "Application_Qt/demarrer.pyw", "Application_Qt/CREDITS.md", "Sources_application",
-                                             "Licences", "LICENSE", "Application_Qt/portable", texte=False))) as a:
+                                             "Licences", "LICENSE", "Application_Qt/portable", "Documentation/PERFORMANCE31", texte=False))) as a:
         a.extractall(app, filter="data")
     for nom in SANS:
         os.remove(os.path.join(app, "Sources_application", nom))
     with open(os.path.join(app, "Application_Qt", "lbr_qt", "CANAL_RC"), "w", encoding="utf-8") as flux:
-        flux.write("FINAL locale non publiée\n")
+        flux.write(f"{VERSION} : {ETAT}\n")
     shutil.move(os.path.join(app, "Licences"), os.path.join(paquet, "Licences"))
     shutil.move(os.path.join(app, "LICENSE"), os.path.join(paquet, "LICENSE.txt"))
     modeles = os.path.join(app, "Application_Qt", "portable")
     shutil.move(os.path.join(modeles, "LISEZ-MOI.txt"), os.path.join(paquet, "LISEZ-MOI.txt"))
     shutil.move(os.path.join(modeles, "Licences-Qt"), os.path.join(paquet, "Licences", "Qt"))
+    shutil.move(os.path.join(modeles, "Licences-complement"), os.path.join(paquet, "Licences", "Complements"))
+    shutil.move(os.path.join(modeles, "INVENTAIRE_DES_COMPOSANTS.md"), os.path.join(paquet, "Licences", "INVENTAIRE_DES_COMPOSANTS.md"))
     shutil.copyfile(os.path.join(app, "Application_Qt", "CREDITS.md"), os.path.join(paquet, "Licences", "ORIGINE_DES_COMPOSANTS.md"))
+    shutil.move(os.path.join(app, "Documentation", "PERFORMANCE31"), os.path.join(paquet, "Documents"))
+    os.rmdir(os.path.join(app, "Documentation"))
+    notices_exactes(paquet)
     os.rmdir(modeles)
     # Inventaires de Qt (SBOM), jamais lus par le logiciel : les plus longs chemins du paquet. Rangés avec les licences de Qt, rien n'est supprimé.
     site, inventaires = os.path.join(paquet, "_internal", "python", "Lib", "site-packages"), os.path.join(paquet, "Licences", "Qt", "inventaires")
@@ -134,6 +140,33 @@ def application(paquet):
             exiger(not os.path.exists(os.path.join(inventaires, nom)), "Deux inventaires portent le même nom : " + nom)
             shutil.move(os.path.join(site, dossier, "sboms", nom), os.path.join(inventaires, nom))
         os.rmdir(os.path.join(site, dossier, "sboms"))
+
+
+def notices_exactes(paquet):
+    """Le dossier `Licences` de la 3.0.1 cite Pillow 12.3.0 et un autre Python. Dans le portable, les notices sont celles des versions livrées."""
+    licences, python = os.path.join(paquet, "Licences"), os.path.join(paquet, "_internal", "python")
+    shutil.copyfile(os.path.join(python, "LICENSE.txt"), os.path.join(licences, "Python.txt"))
+    pillow = [d for d in os.listdir(os.path.join(python, "Lib", "site-packages")) if re.fullmatch(r"pillow-[\d.]+\.dist-info", d)]
+    exiger(len(pillow) == 1, f"version de Pillow ambiguë : {pillow}")
+    for ancien in [d for d in os.listdir(licences) if d.startswith("pillow-")]:
+        shutil.rmtree(os.path.join(licences, ancien))
+    shutil.copytree(os.path.join(python, "Lib", "site-packages", pillow[0], "licenses"), os.path.join(licences, pillow[0], "licenses"))
+
+
+def licences_manquantes(paquet):
+    """Chaque texte cité par l'inventaire existe, chaque paquet Python livré y figure, et chaque fichier de licence de Qt y est cité."""
+    licences = os.path.join(paquet, "Licences")
+    with open(os.path.join(licences, "INVENTAIRE_DES_COMPOSANTS.md"), encoding="utf-8") as flux:
+        texte = flux.read()
+    lieux = (licences, os.path.join(licences, "Qt", "composants"), paquet)
+    cites = {c for ligne in texte.splitlines() if ligne.startswith("| ") for c in re.findall(r"`([^`]+)`", ligne.rstrip(" |").split(" | ")[-1])}
+    fautes = [c for c in cites if not any(os.path.exists(os.path.join(lieu, c)) for lieu in lieux)]
+    for nom in os.listdir(os.path.join(paquet, "_internal", "python", "Lib", "site-packages")):
+        if nom.endswith(".dist-info"):
+            paquet_python, version = nom[:-10].replace("_", "-").rsplit("-", 1)
+            if not re.search(r"(?i)\| " + re.escape(paquet_python).replace(r"\-", "[-_]") + r"[^|]*\| " + re.escape(version) + r" \|", texte):
+                fautes.append(f"{nom} absent de l'inventaire")
+    return fautes + [c + " non cité" for c in os.listdir(os.path.join(licences, "Qt", "composants")) if c not in cites]
 
 
 def trop_longs(paquet):
@@ -180,18 +213,21 @@ def construire(travail, sortie, qualification):
         dependances = [x for x in flux.read().splitlines() if x and not x.startswith("pip==")] + ["PySide6-Essentials==6.12.1", "shiboken6==6.12.1"]
     with open(os.path.join(paquet, "DEPENDANCES_INSTALLEES.txt"), "w", encoding="utf-8") as flux:
         flux.write("\n".join(sorted(dependances, key=str.lower)) + "\n")
-    versions = {"produit": "LBR DJ Library Manager", "version": "PERFORMANCE 3.1 FINAL LOCAL 4", "etat": "FINAL locale non publiée", "stable": False, "publie": False, "signature": "aucune",
+    versions = {"produit": "LBR DJ Library Manager", "version": VERSION, "etat": ETAT, "stable": False, "publie": False, "signature": "aucune",
                 "commit_source": commit, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "python": "3.13.16 et dépendances du portable officiel 3.0.1, sans les fichiers de `fichiers_retires`",
                 "fichiers_retires": {faille: list(noms) for faille, (_, noms) in RETIRES.items()}, "zip_officiel_3_0_1_sha256": commun.SHA256_PORTABLE,
                 "qt": "6.12.1", "paquets_qt_sha256": EPINGLES, "tests_locaux": "réussis (voir le rapport)",
                 "tests_non_executes": [],
                 "tests_executes_dans_un_bac_a_sable_windows": [t for e in qualification["etapes"] if isinstance(e["detail"], dict)
-                                                               for t in e["detail"].get("executes_dans_le_bac_a_sable", [])], "ci_hebergee_github": "non exécutée",
-                "validation_product_owner": "RC3 (commit 92fbcf3) validée 13/13 le 26/12/2026 sur bibliothèques de test ; FINAL LOCAL (commit b8eb1cd) identique à la RC3, hors identification et documents ; FINAL LOCAL 2 (commit c47af1c), avec la suppression dans l'historique des tâches, validée 6/6 le 27/12/2026 ; FINAL LOCAL 3 : mêmes fonctions, documents de licence corrigés, non validée séparément ; FINAL LOCAL 4 : contrôle du dossier Serato avant tout transfert, pas encore validée par le Product Owner", "publication_officielle": "non réalisée"}
+                                                               for t in e["detail"].get("executes_dans_le_bac_a_sable", [])], "ci_hebergee_github": qualification.get("ci_hebergee") or "non exécutée",
+                "validation_product_owner": "FINAL LOCAL 4, dont cette candidate reprend les fonctions, validée le 30/12/2026 sur le périmètre testé ; cette candidate n'est pas encore validée",
+                "sources": "code complet dans _internal\\app ; le commit indiqué est celui de la construction, il n'est pas présenté comme publié sur GitHub", "publication_officielle": "non réalisée"}
     with open(os.path.join(paquet, "VERSIONS.json"), "w", encoding="utf-8") as flux:
         json.dump(versions, flux, ensure_ascii=False, indent=2)
     prives = chemins_prives(paquet)
     exiger(not prives, "Chemins privés dans : " + ", ".join(prives[:20]))
+    fautes = licences_manquantes(paquet)
+    exiger(not fautes, "Licences : " + ", ".join(fautes[:20]))
     longs = trop_longs(paquet)
     exiger(not longs, f"Chemins de plus de {CHEMIN_MAX} caractères : " + ", ".join(longs[:10]))
     lignes = [f"{sha256(c)}  {os.path.relpath(c, paquet)}" for c in sorted(fichiers(paquet))]

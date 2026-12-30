@@ -1,4 +1,17 @@
-# Confidentialité — comportement observé dans les sources R10
+# Confidentialité
+
+## PERFORMANCE 3.1
+
+- **Tout reste sur ton ordinateur.** La 3.1 n'envoie ni morceaux, ni bibliothèque, ni statistiques, et ne cherche pas de mise à jour. Son service bloque les
+  connexions réseau. Ceci vient de l'examen du code et des tests ; Windows et les autres logiciels ont leur propre fonctionnement.
+- **Ce qu'elle enregistre** : réglages, index, historique, journaux et sauvegardes, dans `%LOCALAPPDATA%\LBR-PERFORMANCE-3.1`. Ces fichiers contiennent des
+  chemins, des titres et des artistes. Les sauvegardes contiennent des copies de tes fichiers.
+- **Diagnostic d'installation** : le rapport est enregistré sur ton ordinateur seulement. Relis-le avant de le partager.
+- **Effacer** : supprime ce dossier. Tu perds alors les sauvegardes qu'il contient.
+
+La construction du portable utilise le réseau (téléchargement des paquets, contrôle des vulnérabilités). L'utilisation du logiciel n'en a pas besoin.
+
+## Versions précédentes — comportement observé dans les sources R10
 
 L'application traite localement les fichiers et bases choisis. Les préférences, journaux, index et sauvegardes sont enregistrés sur le PC ; ils peuvent contenir des chemins et métadonnées musicales et ne doivent pas être rendus publics avec le code.
 

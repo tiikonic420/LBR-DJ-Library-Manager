@@ -49,7 +49,11 @@ Revue du 27 décembre 2026, limitée au portable 3.1. Les sections précédentes
 - **Compatibilité :** la LGPL-3.0 se combine avec le code GPL-3.0-or-later de LBR.
 - **Obligations LGPL :** textes LGPL-3.0 et GPL-3.0 joints ; bibliothèques en fichiers séparés, que l'utilisateur peut remplacer ; adresses des sources données dans `Licences\Qt\LISEZ-MOI-QT.txt`.
 - **Composants tiers intégrés à Qt Core et Qt Gui :** notamment FreeType (FTL), HarfBuzz (MIT), libjpeg-turbo (IJG et BSD-3-Clause), libpng, zlib, PCRE2 (BSD-3-Clause), MD4C (MIT), TinyCBOR (MIT), double-conversion (BSD-3-Clause), données Unicode. Relevé fait sur la page officielle de Qt. Les inventaires (SBOM) fournis dans les paquets ne les citent pas.
-- **À compléter avant une distribution publique :** joindre au portable les textes de licence de ces composants. Ceux de FreeType, HarfBuzz, libjpeg-turbo et libpng sont déjà présents avec Pillow ; les autres ne sont donnés que par lien.
+- **Complété le 30 décembre 2026 :** le portable contient un fichier par composant tiers de Qt (`Licences/Qt/composants`), tiré des sources officielles
+  6.12.1, et `Licences/Complements` pour les codes incorporés à Python et à Pillow que leurs notices ne citent pas (libmpdec, mimalloc, libaom, Raqm).
+- **Données ICU :** `PySide6/resources/icudtl.dat` n'est cité que par Qt WebEngine dans les sources de Qt, et aucun fichier livré ne le nomme. Il est gardé par
+  prudence, avec la licence Unicode.
+- **Inventaire exhaustif :** `Application_Qt/portable/INVENTAIRE_DES_COMPOSANTS.md`.
 - **Bibliothèques d'exécution Microsoft** livrées avec Qt et shiboken6 : mêmes règles que celles de NumPy, ci-dessus.
 - **Pillow :** le portable 3.1 contient la version 13.0.0, comme le portable 3.0.1, et non la 12.3.0 du tableau précédent. Sa notice 13.0.0 est livrée avec elle.
 

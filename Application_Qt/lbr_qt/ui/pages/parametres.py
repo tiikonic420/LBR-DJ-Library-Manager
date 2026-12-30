@@ -19,7 +19,7 @@ Serato lit vraiment. Ta bibliothèque Rekordbox est trouvée automatiquement ; s
 5. Sauvegardes et récupération : tout peut être restauré. Rien n'est supprimé automatiquement : pense à surveiller l'espace utilisé.
 6. Après une coupure, LBR propose une reprise. Aucune écriture n'est possible avant ton choix."""
 TIERS = """rbsync 0.2.0 (MIT, Yasi Saps), intégrée telle quelle · pyrekordbox 0.4.4 (MIT) · SQLAlchemy 2.0.44 (MIT) · SQLCipher (sqlcipher3-wheels 0.5.7) · mutagen · Pillow · \
-psutil · numpy · Qt et PySide6 (LGPL-3.0). Les licences complètes sont dans le dossier Licences."""
+psutil · numpy · Qt et PySide6 (LGPL-3.0). La liste complète et les licences sont dans le dossier Licences."""
 
 
 class Page(PageProtegee):
@@ -144,13 +144,13 @@ class Page(PageProtegee):
     def _apropos(self):
         v = QWidget()
         logiciel = Carte("LBR DJ Library Manager", f"{VERSION} · Qt {qVersion()} · GPL-3.0-or-later\n"
-                         "Version candidate locale, non publiée. Elle doit encore être qualifiée sur ton ordinateur.")
+                         "Version candidate : ce n'est pas encore une version stable. Ses écritures n'ont pas été qualifiées sur de vraies bibliothèques DJ.")
         diagnostic, ouvrir = bouton("Diagnostic d'installation", self.diagnostiquer, "blue"), bouton("Ouvrir les journaux", self.journaux)
         self.occupables += [diagnostic, ouvrir]
         logiciel.corps.addLayout(Flux(diagnostic, ouvrir, bouton("Guide de démarrage", lambda: informer(self.fenetre, "Guide de démarrage", GUIDE)),
                                       bouton("Historique des tâches", lambda: self.fenetre.aller("Historique"))))
         tiers = Carte("Composants tiers", TIERS)
-        limites = avis("Limites connues", "Rekordbox → Serato : les marqueurs des WAV et les Beatgrids ne sont pas transférés. Un FLAC ne reçoit ses marqueurs que si "
+        limites = avis("Limites connues", "Rekordbox → Serato : les Beatgrids, les Memory Cues et les marqueurs des WAV et des M4A ne sont pas transférés. Un FLAC ne reçoit ses marqueurs que si "
                        "Serato y a déjà enregistré un Hot Cue : avec Serato 5.2, l'ouvrir ne suffit pas. LBR compare des fichiers : seul Serato montre si une "
                        "playlist est visible. Essais réalisés avec Serato DJ Pro 5.2.0 seulement ; les autres versions n'ont pas été vérifiées. Les fichiers dont le chemin dépasse 259 caractères sont signalés, jamais modifiés.")
         colonne(v, logiciel, tiers, limites).addStretch(1)

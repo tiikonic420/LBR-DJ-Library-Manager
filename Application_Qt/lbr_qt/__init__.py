@@ -5,7 +5,7 @@
 """
 import os
 
-VERSION = "PERFORMANCE 3.1 FINAL LOCAL 4"
+VERSION = "PERFORMANCE 3.1.0 RC1"
 
 
 def canal_actif(environnement):
