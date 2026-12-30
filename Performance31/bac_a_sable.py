@@ -31,7 +31,7 @@ WSB = """<Configuration><Networking>Disable</Networking><VGpu>Disable</VGpu><Cli
 
 
 def _commandes(eteindre=True):
-    lignes = ["@echo off", "whoami /priv > C:\\sortie\\identite.txt", "ver >> C:\\sortie\\identite.txt", "mkdir C:\\t\\d", "tar -xf C:\\entree\\depot.tar -C C:\\t\\d",
+    lignes = ["@echo off", "set PATH=%SystemRoot%\\System32;%PATH%", "whoami /priv > C:\\sortie\\identite.txt", "ver >> C:\\sortie\\identite.txt", "mkdir C:\\t\\d", "tar -xf C:\\entree\\depot.tar -C C:\\t\\d",
               "set PYTHONIOENCODING=utf-8", "set PYTHONDONTWRITEBYTECODE=1", "set PYTHONPATH=C:\\t\\d\\Application_Qt", "cd /d C:\\t\\d",
               "diskpart /s C:\\entree\\disques.txt > C:\\sortie\\diskpart.log 2>&1"]
     for nom, lettre in VOLUMES.items():

@@ -5,12 +5,14 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 import base  # noqa: F401  (chemins)
 import banc
 import comparateur
 import conditions
 import mesures
+import portable31
 
 
 class Latences(unittest.TestCase):
@@ -167,6 +169,30 @@ class Campagne(unittest.TestCase):
         with self.assertRaises(conditions.ConditionRefusee):
             conditions.vider_cache_fichiers("C")
         self.assertEqual(contenu(), avant, "une commande refusée ne crée rien, sur aucun disque")
+
+
+class CheminsPrives(unittest.TestCase):
+    """Le nom de session d'un runner GitHub figure déjà dans des bibliothèques publiques : admis là-bas, dans ces fichiers intacts seulement."""
+    RUNNER = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ID": "1", "USERNAME": "runneradmin", "COMPUTERNAME": "runner-essai"}
+
+    def chercher(self, contenus, runner, officiels=()):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, self.RUNNER):
+            if not runner:
+                del os.environ["GITHUB_RUN_ID"]
+            for nom, contenu in contenus.items():
+                with open(os.path.join(d, nom), "wb") as flux:
+                    flux.write(contenu)
+            return sorted(portable31.chemins_prives(d, {portable31.sha256(os.path.join(d, n)) for n in officiels}))
+
+    def test_fichier_officiel_intact(self):
+        f = {"numpy.py": rb"C:\Users\runneradmin\AppData", "propre.txt": b"rien"}
+        self.assertEqual(self.chercher(f, True, ["numpy.py"]), [])
+        self.assertEqual(self.chercher(f, True), ["numpy.py"])                      # fichier inconnu ou modifié : refusé
+        self.assertEqual(self.chercher(f, False, ["numpy.py"]), ["numpy.py"])       # sur un PC : aucune tolérance
+
+    def test_dossiers_de_travail_toujours_refuses(self):
+        f = {"a.txt": rb"C:\LBR-P31\q", "b.txt": "E:\\Musique".encode("utf-16-le"), "c.txt": b"runner-essai"}
+        self.assertEqual(self.chercher(f, True, ["a.txt", "b.txt"]), ["a.txt", "b.txt", "c.txt"])
 
 
 if __name__ == "__main__":

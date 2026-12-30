@@ -181,15 +181,20 @@ def lanceur(paquet):
     exiger(r.returncode == 0, "Lanceur : " + (r.stdout + r.stderr).decode("oem", "replace"))
 
 
-def chemins_prives(paquet):
-    """Nom de session Windows, nom du PC, dossiers de travail : recherchés dans tous les fichiers, en UTF-8 et en UTF-16."""
-    mots = [os.environ["USERNAME"], os.environ["COMPUTERNAME"], "C:\\LBR-P31", "C:/LBR-P31", "E:\\LBR-P31", "E:\\Musique", "\\Users\\" + os.environ["USERNAME"]]
-    motifs = [m.lower().encode(c) for m in mots for c in ("utf-8", "utf-16-le")]
+def chemins_prives(paquet, officiels=frozenset()):
+    """Nom de session Windows, nom du PC, dossiers de travail : recherchés dans tous les fichiers, en UTF-8 et en UTF-16.
+
+    Sur un runner GitHub, la session s'appelle « runneradmin », nom public que numpy et sqlcipher3 contiennent déjà parce qu'ils y ont été compilés. Là
+    seulement, ce nom est admis dans les fichiers dont l'empreinte est dans `officiels`. Les dossiers de travail restent interdits partout."""
+    session = [os.environ["USERNAME"], os.environ["COMPUTERNAME"], "\\Users\\" + os.environ["USERNAME"]]
+    dossiers = ["C:\\LBR-P31", "C:/LBR-P31", "E:\\LBR-P31", "E:\\Musique"]
+    coder = lambda mots: [m.lower().encode(c) for m in mots for c in ("utf-8", "utf-16-le")]
+    session, dossiers, hebergee = coder(session), coder(dossiers), commun.runner_heberge()
     trouves = []
     for chemin in fichiers(paquet):
         with open(chemin, "rb") as flux:
             contenu = flux.read().lower()
-        if any(m in contenu for m in motifs):
+        if any(m in contenu for m in dossiers) or (any(m in contenu for m in session) and not (hebergee and sha256(chemin) in officiels)):
             trouves.append(os.path.relpath(chemin, paquet))
     return trouves
 
@@ -220,11 +225,11 @@ def construire(travail, sortie, qualification):
                 "tests_non_executes": [],
                 "tests_executes_dans_un_bac_a_sable_windows": [t for e in qualification["etapes"] if isinstance(e["detail"], dict)
                                                                for t in e["detail"].get("executes_dans_le_bac_a_sable", [])], "ci_hebergee_github": qualification.get("ci_hebergee") or "non exécutée",
-                "validation_product_owner": "FINAL LOCAL 4, dont cette candidate reprend les fonctions, validée le 30/12/2026 sur le périmètre testé ; cette candidate n'est pas encore validée",
-                "sources": "code complet dans _internal\\app ; le commit indiqué est celui de la construction, il n'est pas présenté comme publié sur GitHub", "publication_officielle": "non réalisée"}
+                "validation_product_owner": "RC1 locale (commit 3074718) validée le 30/12/2026 sur le périmètre testé, avec une réserve documentaire ; ce portable, reconstruit, n'est pas encore validé",
+                "sources": "code complet dans _internal\\app ; commit indiqué : celui de la construction" + (" par GitHub Actions" if qualification.get("ci_hebergee") else ", non présenté comme publié sur GitHub"), "publication_officielle": "non réalisée"}
     with open(os.path.join(paquet, "VERSIONS.json"), "w", encoding="utf-8") as flux:
         json.dump(versions, flux, ensure_ascii=False, indent=2)
-    prives = chemins_prives(paquet)
+    prives = chemins_prives(paquet, {sha256(c) for c in fichiers(os.path.join(officiel, "_internal", "python"))})
     exiger(not prives, "Chemins privés dans : " + ", ".join(prives[:20]))
     fautes = licences_manquantes(paquet)
     exiger(not fautes, "Licences : " + ", ".join(fautes[:20]))
