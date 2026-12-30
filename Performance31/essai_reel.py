@@ -169,7 +169,7 @@ class Reel:
     def _lancer(self, commande, delai):
         bureau, k = pw.Bureau(), ctypes.WinDLL("kernel32", use_last_error=True)
         info, resultat = pw.STARTUPINFO(), pw.PROCESS_INFORMATION()
-        info.cb, info.lpDesktop = ctypes.sizeof(info), "winsta0\\" + bureau.nom
+        info.cb, info.lpDesktop = ctypes.sizeof(info), pw.station() + "\\" + bureau.nom
         bloc = ctypes.create_unicode_buffer("\0".join(f"{c}={v}" for c, v in sorted(self.env.items(), key=lambda x: x[0].upper())) + "\0\0")
         k.CreateProcessW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32, ctypes.c_void_p,
                                      ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p]

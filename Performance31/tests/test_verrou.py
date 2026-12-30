@@ -6,7 +6,9 @@ Les tentatives réelles visent un faux profil, protégé par Windows de la même
 import json
 import os
 import subprocess
+import threading
 import unittest
+from unittest import mock
 
 from base import LEURRE, CasBanc, commun, creer_leurre, empreinte
 import processus_windows as pw
@@ -190,6 +192,16 @@ class Tentatives(CasBanc):
             self.assertEqual(p.compteurs()["processus_actifs"], 0)
         finally:
             p.fermer()
+
+
+class Station(unittest.TestCase):
+    """Sur un PC, la station graphique de l'utilisateur n'est jamais modifiée. Dans une session de service, les autres essais de ce fichier prouvent l'accès."""
+
+    def test_session_utilisateur_jamais_modifiee(self):
+        with mock.patch.object(pw, "station", return_value="WinSta0"), mock.patch.object(pw, "_station_prete", (threading.Lock(), [])), \
+                mock.patch.object(pw, "_objet_droits", side_effect=AssertionError("droits modifiés")) as droits:
+            pw._preparer_station()
+        droits.assert_not_called()
 
 
 if __name__ == "__main__":

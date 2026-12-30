@@ -129,6 +129,12 @@ _memoire = _proto(k32, "K32GetProcessMemoryInfo", w.BOOL, w.HANDLE, P(MEMOIRE), 
 _bureau = _proto(u32, "CreateDesktopW", w.HANDLE, w.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p, w.DWORD, w.DWORD, P(SECURITE))
 _bureau_fermer = _proto(u32, "CloseDesktop", w.BOOL, w.HANDLE)
 _bureau_fil = _proto(u32, "SetThreadDesktop", w.BOOL, w.HANDLE)
+_station = _proto(u32, "GetProcessWindowStation", w.HANDLE)
+_station_ouvrir = _proto(u32, "OpenWindowStationW", w.HANDLE, w.LPCWSTR, w.BOOL, w.DWORD)
+_station_fermer = _proto(u32, "CloseWindowStation", w.BOOL, w.HANDLE)
+_bureau_ouvrir = _proto(u32, "OpenDesktopW", w.HANDLE, w.LPCWSTR, w.DWORD, w.BOOL, w.DWORD)
+_objet_nom = _proto(u32, "GetUserObjectInformationW", w.BOOL, w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, P(w.DWORD))
+_objet_droits = _proto(u32, "SetUserObjectSecurity", w.BOOL, w.HANDLE, P(w.DWORD), ctypes.c_void_p)
 _message = _proto(u32, "SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT,
                   P(ctypes.c_size_t))
 
@@ -238,12 +244,45 @@ def etiqueter(dossier):
     _icacls(dossier, "/setintegritylevel", "(OI)(CI)L")
 
 
+def station():
+    """Station graphique de ce processus : « WinSta0 » devant un écran, un autre nom dans une session de service, comme sur un runner."""
+    nom = ctypes.create_unicode_buffer(256)
+    _ok(_objet_nom(_station(), 2, nom, ctypes.sizeof(nom), None))
+    return nom.value
+
+
+_station_prete = threading.Lock(), []
+
+
+def _preparer_station():
+    """Session de service seulement : sa station n'admet aucun conteneur, et aucun programme d'essai ne pourrait y démarrer. Celui du banc y est ajouté.
+    Rien n'est modifié sur un PC : « WinSta0 » admet déjà les conteneurs."""
+    verrou, faite = _station_prete
+    with verrou:
+        nom = station()
+        if faite or nom.lower() == "winsta0":
+            return
+        descripteur, information = ctypes.c_void_p(), w.DWORD(0x4 | 0x10)              # droits et niveau d'intégrité
+        _ok(_sddl(f"D:(A;;GA;;;{utilisateur()})(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{sid_conteneur()})S:(ML;;NW;;;LW)", 1, ctypes.byref(descripteur), None))
+        try:
+            for ouvrir, fermer, arguments in ((_station_ouvrir, _station_fermer, (nom, False, 0xE0000)), (_bureau_ouvrir, _bureau_fermer, ("Default", 0, False, 0xE0000))):
+                objet = _ok(ouvrir(*arguments))
+                try:
+                    _ok(_objet_droits(objet, ctypes.byref(information), descripteur))
+                finally:
+                    fermer(objet)
+        finally:
+            _libere(descripteur)
+        faite.append(nom)
+
+
 class Conteneur:
     """Jeton d'un conteneur sans aucune capacité. Rien n'est enregistré dans Windows ni dans le profil :
     le jeton et l'espace de noms d'objets disparaissent avec le banc."""
 
     def __init__(self):
         self.poignees, self.jeton = [], w.HANDLE()
+        _preparer_station()
         texte = sid_conteneur()
         numero = w.DWORD()
         _ok(_session(os.getpid(), ctypes.byref(numero)))
@@ -323,7 +362,7 @@ class ProcessusConfine:
         _ok(_job_regler(self.job, 9, ctypes.byref(limites), ctypes.sizeof(limites)))
         info, resultat = STARTUPINFO(), PROCESS_INFORMATION()
         info.cb = ctypes.sizeof(info)
-        info.lpDesktop = ("winsta0\\" + bureau.nom) if bureau else None
+        info.lpDesktop = (station() + "\\" + bureau.nom) if bureau else None
         with _creation, open(sortie, "ab") as flux, open(os.devnull, "rb") as vide:
             poignees = [msvcrt.get_osfhandle(f.fileno()) for f in (vide, flux)]
             for p in poignees:
