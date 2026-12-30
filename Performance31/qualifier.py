@@ -21,6 +21,7 @@ import conditions
 import historiques
 import lancer_tests
 import portable31
+import valider_workflows
 
 IGNORES = re.compile(r"\bskipped\b", re.I)
 
@@ -93,7 +94,11 @@ def syntaxe(_d):
             with open(os.path.join(commun.DEPOT, nom), encoding="utf-8-sig") as flux:
                 ast.parse(flux.read(), nom)
             n += 1
-    return {"fichiers": n}
+    workflows = valider_workflows.workflows()
+    fautes = valider_workflows.fautes(*workflows)
+    if fautes:
+        raise Echec("workflow refusé par actionlint : " + " ; ".join(fautes))
+    return {"fichiers": n, "workflows": len(workflows), "actionlint": valider_workflows.VERSION}
 
 
 def suites_historiques(dossier):

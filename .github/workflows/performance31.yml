@@ -5,6 +5,8 @@ name: PERFORMANCE 3.1 qualification
 # Le portable proposé à la publication doit venir d'un lancement manuel sur le commit de main réellement publié.
 # Sur main, le contrôle à rendre obligatoire est « verdict-31 », et lui seul : GitHub compte un job sauté comme réussi, « verdict-31 » non.
 # Une autre étiquette donne donc un verdict en échec, jamais un verdict réussi sans qualification.
+# Une relance partielle (« Re-run failed jobs ») est toujours refusée : chaque preuve porte le commit, le run et la tentative.
+# Le portable déposé n'est distribuable qu'avec l'attestation déposée par « verdict-31 » pour la même tentative.
 on:
   pull_request:
     branches:
@@ -25,6 +27,9 @@ jobs:
         os: [windows-2025, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    outputs:                       # chaque branche de la matrice n'écrit que la sienne : commit/run/tentative
+      windows-2025: ${{ steps.preuve.outputs.windows-2025 }}
+      ubuntu-latest: ${{ steps.preuve.outputs.ubuntu-latest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -38,18 +43,31 @@ jobs:
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python -B Performance31/verdict.py tete
+      - name: Create an empty environment that cannot see the packages of the runner
+        run: python -B Performance31/environnement_ci.py creer
       - name: Install hash-locked dependencies
-        run: python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r Performance31/requirements-ci.txt
+        run: >-
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all:
+          --require-hashes -r Performance31/requirements-ci.txt
       - name: Install the bundled rbsync source with the hash-locked setuptools
-        run: python -m pip --isolated install --no-index --no-deps --no-build-isolation --require-hashes -r Performance31/requirements-ci-rbsync.txt
+        run: >-
+          python -m pip --isolated install --no-index --no-deps --no-build-isolation
+          --require-hashes -r Performance31/requirements-ci-rbsync.txt
       - name: Check that no dependency is missing
         run: python -m pip check
+      - name: Check that the environment holds the locked packages and nothing else
+        run: python -B Performance31/environnement_ci.py verifier
       - name: Syntax validation
         run: python -m compileall -q Sources_application Tests Application_Qt Performance31
       - name: RekordSync Engine 6 synthetic tests
         env:
           PYTHONIOENCODING: utf-8
         run: python -W ignore Tests/test_rekord_engine.py
+      - name: Tie this branch of the matrix to this commit, this run and this attempt
+        id: preuve
+        env:
+          BRANCHE: ${{ matrix.os }}
+        run: python -B Performance31/verdict.py branche
   windows-qualification-31:
     needs: engine-cross-platform
     runs-on: windows-2025
@@ -57,6 +75,7 @@ jobs:
     outputs:                       # écrits par la dernière vérification seulement ; relus par verdict-31
       commit: ${{ steps.preuves.outputs.commit }}
       run: ${{ steps.preuves.outputs.run }}
+      essai: ${{ steps.preuves.outputs.essai }}
       portable_sha256: ${{ steps.preuves.outputs.portable_sha256 }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
@@ -73,6 +92,12 @@ jobs:
         with:
           python-version: '3.13.16'
           architecture: x64
+      - name: Refuse engine results from another attempt (partial re-run), before spending two hours
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python -B Performance31/verdict.py moteur
+          if ($LASTEXITCODE -ne 0) { throw 'Engine results do not belong to this attempt' }
       - name: Provision hash-verified audio test tool
         run: ./Build/prepare_ci_tools.ps1
       - name: Prepare the runner (official 3.0.1 portable, Qt wheels, all hash-verified)
@@ -131,15 +156,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: performance31-evidence
+          name: performance31-evidence-essai-${{ github.run_attempt }}
           path: evidence/
           if-no-files-found: warn
           retention-days: 30
-      - name: Upload portable PERFORMANCE 3.1.0 RC1 (unsigned)
+      - name: Upload portable PERFORMANCE 3.1.0 RC1 (unsigned, not distributable without the verdict-31 attestation)
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LBR-PERFORMANCE-3.1.0-RC1-Windows-x64
+          name: NON-DISTRIBUABLE-sans-verdict-31-PERFORMANCE-3.1.0-RC1-essai-${{ github.run_attempt }}
           path: |
             C:\LBR-P31\s\*.zip
             C:\LBR-P31\s\*.zip.sha256
@@ -155,7 +180,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Every required qualification succeeded, for this commit and in this run
+      - name: Every required qualification succeeded, for this commit, in this run and in this attempt
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -I -B Performance31/verdict.py final
+      - name: Upload the attestation (commit, run, attempt, portable SHA-256)
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verdict-31-reussi-essai-${{ github.run_attempt }}
+          path: VERDICT_31.json
+          if-no-files-found: error
+          retention-days: 30

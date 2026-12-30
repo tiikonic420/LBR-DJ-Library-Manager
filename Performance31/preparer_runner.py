@@ -43,6 +43,7 @@ def main():
     sys.path.insert(0, os.path.join(depot, "Performance31"))
     import commun
     import portable31
+    import valider_workflows
     if not commun.runner_heberge():
         sys.exit("Réservé à un runner GitHub hébergé.")
     if os.path.exists(BASE):
@@ -67,8 +68,12 @@ def main():
     ffmpeg = shutil.which("ffmpeg")                               # déjà vérifié et ajouté au PATH par Build/prepare_ci_tools.ps1
     if not ffmpeg or "LBR-CI-tools" not in ffmpeg:
         sys.exit("ffmpeg vérifié introuvable")
-    os.makedirs(os.path.join(BASE, "outils"))
-    shutil.copyfile(ffmpeg, os.path.join(BASE, "outils", "ffmpeg.exe"))
+    outils = os.path.join(BASE, "outils")
+    archive = os.path.join(outils, os.path.basename(valider_workflows.URL))
+    telecharger(valider_workflows.URL, archive, valider_workflows.SHA256_ZIP, portable31.sha256)
+    with zipfile.ZipFile(archive) as z:
+        z.extract("actionlint.exe", outils)                       # son empreinte est revérifiée à chaque usage
+    shutil.copyfile(ffmpeg, os.path.join(outils, "ffmpeg.exe"))
     open(os.path.join(BASE, "prioritaires.txt"), "w").close()     # machine jetable : aucun autre travail à protéger
     python = next(os.path.join(b, "python.exe") for b, _, f in os.walk(os.path.join(BASE, "portable-3.0.1", "extrait")) if "python.exe" in f and b.endswith("_internal\\python"))
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as flux:

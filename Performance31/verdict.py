@@ -1,10 +1,14 @@
 """P31 — verdict de la CI hébergée : le seul contrôle que main doit exiger. Tout ce qui n'est pas prouvé vaut un échec.
 
     verdict.py tete                        premier job : le commit testé contient bien la tête actuelle de la demande de fusion
-    verdict.py preuves Q S V               fin du job Windows : qualification, portable et neuf contrôles, tous de ce commit et de ce run
-    verdict.py final                       dernier job, toujours exécuté : aucun job requis sauté, annulé, incomplet ou en échec
+    verdict.py branche                     fin de chaque branche de la matrice : sa preuve, commit/run/tentative
+    verdict.py moteur                      début du job Windows : les deux branches viennent de cette tentative
+    verdict.py preuves Q S V               fin du job Windows : qualification, portable et neuf contrôles, tous de cette tentative
+    verdict.py final                       dernier job, toujours exécuté : rien de sauté, annulé, incomplet, en échec ou d'une autre tentative
+    verdict.py distribuable ZIP ATTESTATION COMMIT      après téléchargement : ce portable a-t-il un verdict réussi pour ce commit ?
 
-« tete » et « final » n'utilisent que Python : ils s'exécutent aussi sous Linux."""
+« Re-run failed jobs » garde les résultats de l'ancienne tentative : une telle relance est donc toujours refusée.
+Hors « preuves », seul Python est nécessaire : ces commandes s'exécutent aussi sous Linux."""
 import glob
 import hashlib
 import json
@@ -13,9 +17,28 @@ import re
 import subprocess
 import sys
 
-REQUIS = {"engine-cross-platform", "windows-qualification-31"}
+MOTEUR, WINDOWS = "engine-cross-platform", "windows-qualification-31"
+BRANCHES = ("windows-2025", "ubuntu-latest")
+ATTESTATION = "VERDICT_31.json"
 SHA1, SHA256 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
 ETATS = {"skipped": "sauté", "cancelled": "annulé", "failure": "en échec"}
+
+
+def contexte():
+    """Commit, run et tentative donnés par GitHub. Une valeur absente ou mal formée arrête tout."""
+    attendu = {"commit": os.environ.get("GITHUB_SHA", ""), "run": os.environ.get("GITHUB_RUN_ID", ""), "essai": os.environ.get("GITHUB_RUN_ATTEMPT", "")}
+    if not SHA1.fullmatch(attendu["commit"]) or not re.fullmatch(r"\d+", attendu["run"]) or not re.fullmatch(r"[1-9]\d*", attendu["essai"]):
+        raise ValueError(f"commit, run ou tentative inconnu : {attendu}")
+    return attendu
+
+
+def preuve(attendu):
+    return "/".join((attendu["commit"], attendu["run"], attendu["essai"]))
+
+
+def transmettre(**valeurs):
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as flux:
+        flux.write("".join(f"{n}={v}\n" for n, v in valeurs.items()))
 
 
 def fautes_tete(parents, tete):
@@ -48,18 +71,38 @@ def fautes_preuves(resume, controle, empreinte, annoncee, attendu, etapes, contr
     return fautes
 
 
-def fautes_finales(jobs, commit, run):
-    fautes = [f"job requis absent : {n}" for n in sorted(REQUIS - set(jobs))]
-    for nom, job in sorted(jobs.items()):
-        if job.get("result") != "success":
-            fautes.append(f"{nom} : {ETATS.get(job.get('result'), 'résultat inconnu')} ({job.get('result')})")
-    sorties = jobs.get("windows-qualification-31", {}).get("outputs") or {}
-    if not SHA1.fullmatch(commit) or sorties.get("commit") != commit:
-        fautes.append(f"la qualification ne prouve pas ce commit : {sorties.get('commit')} au lieu de {commit or 'inconnu'}")
-    if not run or sorties.get("run") != run:
-        fautes.append(f"la qualification ne vient pas de ce lancement : {sorties.get('run')} au lieu de {run or 'inconnu'}")
+def fautes_moteur(job, attendu):
+    """Les deux branches de la matrice, chacune avec sa propre preuve : une relance partielle garde celle de l'ancienne tentative."""
+    if job.get("result") != "success":
+        return [f"{MOTEUR} : {ETATS.get(job.get('result'), 'résultat inconnu')} ({job.get('result')})"]
+    sorties, voulue = job.get("outputs") or {}, preuve(attendu)
+    return [f"{MOTEUR}, {b} : preuve « {sorties.get(b)} », attendu « {voulue} »" for b in BRANCHES if sorties.get(b) != voulue]
+
+
+def fautes_finales(jobs, attendu):
+    fautes = [f"job requis absent : {n}" for n in sorted({MOTEUR, WINDOWS} - set(jobs))]
+    fautes += [f"job imprévu : {n}" for n in sorted(set(jobs) - {MOTEUR, WINDOWS})]
+    windows = jobs.get(WINDOWS, {})
+    if MOTEUR in jobs:
+        fautes += fautes_moteur(jobs[MOTEUR], attendu)
+    if windows.get("result") != "success":
+        fautes.append(f"{WINDOWS} : {ETATS.get(windows.get('result'), 'résultat inconnu')} ({windows.get('result')})")
+    sorties = windows.get("outputs") or {}
+    for cle, nom in (("commit", "commit"), ("run", "lancement"), ("essai", "tentative")):
+        if sorties.get(cle) != attendu[cle]:
+            fautes.append(f"{WINDOWS} : autre {nom}, « {sorties.get(cle)} » au lieu de « {attendu[cle]} »")
     if not SHA256.fullmatch(sorties.get("portable_sha256") or ""):
         fautes.append("aucune empreinte de portable contrôlé")
+    return fautes
+
+
+def fautes_distribution(empreinte, commit, attestation):
+    """Condition nécessaire, jamais suffisante : la publication demande en plus un accord explicite."""
+    fautes = [] if attestation.get("verdict") == "réussi" else ["l'attestation n'est pas un verdict réussi"]
+    if attestation.get("portable_sha256") != empreinte:
+        fautes.append("l'attestation concerne un autre portable")
+    if attestation.get("commit") != commit or not SHA1.fullmatch(commit):
+        fautes.append(f"l'attestation concerne un autre commit : {attestation.get('commit')}")
     return fautes
 
 
@@ -68,23 +111,25 @@ def lire(chemin):
         return json.load(flux)
 
 
+def sha256(chemin):
+    with open(chemin, "rb") as flux:
+        return hashlib.file_digest(flux, "sha256").hexdigest()
+
+
 def preuves(q, s, v):
     import qualifier
     import verifier_portable
-    e = os.environ
+    attendu = contexte()
     zips = glob.glob(os.path.join(s, "*.zip"))
     if len(zips) != 1 or not os.path.getsize(os.path.join(q, "benchmark.json")):
         return ["un seul portable et un essai de charge sont attendus"]
-    with open(zips[0], "rb") as flux:
-        empreinte = hashlib.file_digest(flux, "sha256").hexdigest()
+    empreinte = sha256(zips[0])
     with open(zips[0] + ".sha256", encoding="ascii") as flux:
         annoncee = flux.read().split()[0]
     fautes = fautes_preuves(lire(os.path.join(q, "resume.json")), lire(os.path.join(v, "controle.json")), empreinte, annoncee,
-                            {"commit": e["GITHUB_SHA"], "run": e["GITHUB_RUN_ID"], "essai": e["GITHUB_RUN_ATTEMPT"]},
-                            [n for n, _ in qualifier.ETAPES], verifier_portable.ETAPES)
+                            attendu, [n for n, _ in qualifier.ETAPES], verifier_portable.ETAPES)
     if not fautes:
-        with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as flux:
-            flux.write(f"commit={e['GITHUB_SHA']}\nrun={e['GITHUB_RUN_ID']}\nportable_sha256={empreinte}\n")
+        transmettre(**attendu, portable_sha256=empreinte)
     return fautes
 
 
@@ -93,12 +138,35 @@ def tete():
     return fautes_tete(parents, os.environ.get("PR_HEAD", ""))
 
 
+def branche():
+    nom = os.environ.get("BRANCHE", "")
+    if nom not in BRANCHES:
+        return [f"branche de la matrice inconnue : {nom}"]
+    transmettre(**{nom: preuve(contexte())})
+    return []
+
+
+def moteur():
+    return fautes_moteur(json.loads(os.environ["NEEDS"])[MOTEUR], contexte())
+
+
 def final():
-    return fautes_finales(json.loads(os.environ["NEEDS"]), os.environ.get("GITHUB_SHA", ""), os.environ.get("GITHUB_RUN_ID", ""))
+    if os.path.exists(ATTESTATION):
+        return ["une attestation existe déjà"]
+    jobs, attendu = json.loads(os.environ["NEEDS"]), contexte()
+    fautes = fautes_finales(jobs, attendu)
+    if not fautes:
+        with open(ATTESTATION, "w", encoding="utf-8") as flux:
+            json.dump({"verdict": "réussi", **attendu, "portable_sha256": jobs[WINDOWS]["outputs"]["portable_sha256"]}, flux, ensure_ascii=False, indent=1)
+    return fautes
+
+
+def distribuable(zip_, attestation, commit):
+    return fautes_distribution(sha256(zip_), commit, lire(attestation))
 
 
 def main(arguments):
-    actions = {("tete", 0): tete, ("final", 0): final, ("preuves", 3): preuves}
+    actions = {("tete", 0): tete, ("branche", 0): branche, ("moteur", 0): moteur, ("preuves", 3): preuves, ("final", 0): final, ("distribuable", 3): distribuable}
     action = actions.get((arguments[0] if arguments else "", len(arguments) - 1))
     if not action:
         sys.exit(__doc__)
