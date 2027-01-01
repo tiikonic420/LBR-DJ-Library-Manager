@@ -10,6 +10,9 @@ try:
     sys.path.insert(0, _dossier)
     try:
         import verrou
+        if os.environ.get("LBR_P31_CONTENEUR") == "1":
+            import peripherique_nul
+            peripherique_nul.installer()          # sans effet quand Windows accorde « nul » au conteneur
     finally:
         sys.path.remove(_dossier)
     if os.environ.get("LBR_P31_CONTENEUR") == "1":
