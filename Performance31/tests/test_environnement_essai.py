@@ -93,6 +93,30 @@ r = [nature(lambda: P.installer(autre)), nature(lambda: P.installer(absent)), P.
 json.dump(r, io.open(sys.argv[1], 'w'))""", adapte=False)
         self.assertEqual(r, ["OSError", "FileNotFoundError", False, True])
 
+    def test_portable_essaye_avec_nul(self):
+        """Le contrôle du portable pose sa propre adaptation, sans celle du banc : « nul » doit y servir aussi quand Windows le refuse."""
+        import historiques
+        import verifier_portable
+        refuser = """
+import builtins, io, os
+def refuser(vrai):
+    def ouvrir(chemin, *a, **k):
+        if str(chemin).lower() == 'nul' and not a[6:7]: raise PermissionError(13, 'Permission denied', 'nul')      # a[6] : fichier déjà ouvert par l'appelant
+        return vrai(chemin, *a, **k)
+    return ouvrir
+builtins.open = io.open = refuser(io.open); os.open = refuser(os.open)
+"""
+        for nom, texte, attendu in (("sans", historiques.ADAPTATION + refuser, "PermissionError"), ("avec", historiques.ADAPTATION + refuser + verifier_portable.NUL, ATTENDU)):
+            with self.subTest(nom):
+                e = self.essai("nul-portable-" + nom)
+                os.makedirs(e.chemin("adaptation"))
+                for fichier, contenu in ((e.chemin("adaptation", "sitecustomize.py"), texte),
+                                         (e.chemin("essai.py"), ENTETE + USAGES + "r = nature(usages)\njson.dump(r, io.open(sys.argv[1], 'w'))")):
+                    with open(fichier, "w", encoding="utf-8") as flux:
+                        flux.write(contenu)
+                code = e.executer(e.chemin("essai.py"), e.chemin("bilan.json"), env={"PYTHONPATH": e.chemin("adaptation")})
+                self.assertEqual((code, e.json("bilan.json") if code == 0 else e.sortie()[-2000:]), (0, attendu))
+
     def test_hors_du_conteneur_le_refus_reste_un_refus(self):
         def refus(*_):
             raise PermissionError(13, "Permission denied", "nul")

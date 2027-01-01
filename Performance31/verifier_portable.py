@@ -23,6 +23,18 @@ exiger, sha256 = portable31.exiger, portable31.sha256
 TESTS = os.path.join(commun.APPLICATION_QT, "tests")
 
 
+# Le portable est essayé sans le reste du banc : « nul », refusé au conteneur par Windows Server 2025, doit y être remplacé ici aussi.
+NUL = f"""
+import sys
+sys.path.insert(0, {commun.verrou.ICI!r})
+try:
+    import peripherique_nul
+    peripherique_nul.installer()
+finally:
+    del sys.path[0]
+"""
+
+
 class Controle:
     def __init__(self, zip_, dossier):
         self.zip, self.dossier = zip_, dossier
@@ -108,7 +120,7 @@ class Controle:
             essai.python = self.python
             os.makedirs(essai.chemin("adaptation"))
             with open(essai.chemin("adaptation", "sitecustomize.py"), "w", encoding="utf-8") as flux:       # propre au conteneur, voir historiques.py
-                flux.write(historiques.ADAPTATION)
+                flux.write(historiques.ADAPTATION + NUL)
             for nom in ("Canal.test_parcours_complet", "Canal.test_reouverture", "Canal.test_destination"):
                 code = essai.executer(script, nom, bureau=bureau, delai=90, env={**env, "PYTHONPATH": essai.chemin("adaptation") + os.pathsep + self.app, "LBR_P31_CANAL": "rc", "LBR_ESSAI_PAQUET": self.app})
                 exiger(code == 0, f"{nom} : code {code}\n" + essai.sortie()[-4000:])
