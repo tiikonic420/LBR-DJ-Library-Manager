@@ -11,7 +11,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import conditions
 
-SUITES = [(f, ()) for f in ("test_verrou.py", "test_mesures.py", "test_isolation.py", "test_ci.py")]
+SUITES = [(f, ()) for f in ("test_verrou.py", "test_mesures.py", "test_isolation.py", "test_ci.py", "test_environnement_essai.py")]
 SUITES += [("test_banc_reel.py", (c,)) for c in ("Generation", "Fonctions", "Application")]
 SUITES += [("test_interface_comparee.py", (c,)) for c in ("Regles", "Reel")]
 QT = os.path.join(os.path.dirname(ICI), "Application_Qt", "tests")
