@@ -303,6 +303,14 @@ class Windows(Terrain):
         self.assertEqual((ecarts, self.comparer(avant, self.etats(chemins))), ([], []))
 
 
+PARTS = 3
+
+
+def points(n, part):
+    """Points d'arrêt d'une part. Ensemble, les parts couvrent chaque point de 1 à n, une seule fois."""
+    return [k for k in range(1, n + 1) if k % PARTS == part]
+
+
 class Interruptions(Terrain):
     """Arrêt net juste avant CHAQUE accès aux fichiers, du début à la fin de l'opération : aucun moment n'est choisi à la main."""
     NOMS = ("cbr.mp3", "a.flac")
@@ -328,7 +336,7 @@ class Interruptions(Terrain):
             essai.supprimer()
             self._cleanups[:] = [x for x in self._cleanups if x[0] != essai.supprimer]
 
-    def _balayer(self, restauration):
+    def _balayer(self, restauration, part):
         n, original, final = self._essayer(restauration, None, None)
         if restauration:                                    # l'état d'avant la restauration est celui que laisse l'écriture
             self.assertEqual(final, original)
@@ -337,7 +345,7 @@ class Interruptions(Terrain):
         permis, bloquees = [set(x) for x in zip(original, final)], 0
         depart = final if restauration else original
         with ThreadPoolExecutor(8) as x:
-            for k, original, coupes, repris, r, restes, meme in x.map(lambda k: self._essayer(restauration, k, "conserver" if k % 4 == 0 else "restaurer"), range(1, n + 1)):
+            for k, original, coupes, repris, r, restes, meme in x.map(lambda k: self._essayer(restauration, k, "conserver" if k % 4 == 0 else "restaurer"), points(n, part)):
                 with self.subTest(acces=k):
                     self.assertTrue(all(c in p for c, p in zip(coupes, permis)), "fichier à moitié écrit")
                     self.assertEqual((restes, r["reste"]), ([], {}))
@@ -349,14 +357,26 @@ class Interruptions(Terrain):
                         if r.get("choix") != "conserver":   # lot pas commencé, ou fini et vérifié : jamais un mélange des deux
                             self.assertIn(repris, (original, final))
                     bloquees += r["interrompue"]
-        print(f"{n} points d'arrêt, {bloquees} avec opération à reprendre")
+        print(f"{n} points d'arrêt, part {part + 1} sur {PARTS} : {points(n, part)}, {bloquees} avec opération à reprendre")
         self.assertGreater(bloquees, 10)
 
-    def test_pendant_l_ecriture(self):
-        self._balayer(False)
+    def test_pendant_l_ecriture_1(self):
+        self._balayer(False, 0)
 
-    def test_pendant_la_restauration(self):
-        self._balayer(True)
+    def test_pendant_l_ecriture_2(self):
+        self._balayer(False, 1)
+
+    def test_pendant_l_ecriture_3(self):
+        self._balayer(False, 2)
+
+    def test_pendant_la_restauration_1(self):
+        self._balayer(True, 0)
+
+    def test_pendant_la_restauration_2(self):
+        self._balayer(True, 1)
+
+    def test_pendant_la_restauration_3(self):
+        self._balayer(True, 2)
 
 
 class Verrous(Terrain):

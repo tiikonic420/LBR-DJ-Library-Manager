@@ -33,8 +33,8 @@ SUITES += [(os.path.join(QT, "test_protection.py"), (c,)) for c in ("Separation"
 # Hors du conteneur, sans adaptation de Python. La classe Portable demande le portable compilé : verifier_portable.py la lance.
 SUITES += [(os.path.join(QT, "test_reel.py"), (c,)) for c in ("RekordSync.test_lecture_analyse_synchronisation", "RekordSync.test_aucun_processus_dans_aucun_module",
                                                               "Lancements", "Detection", "Serato")]
-SUITES += [(os.path.join(QT, "test_ecritures.py"), (n,)) for n in ("Contenu", "Windows", "Verrous", "Apparence", "Interruptions.test_pendant_l_ecriture",
-                                                                  "Interruptions.test_pendant_la_restauration")]
+SUITES += [(os.path.join(QT, "test_ecritures.py"), (n,)) for n in ("Contenu", "Windows", "Verrous", "Apparence",
+                                                                  *("Interruptions." + t for t in declares("test_ecritures.py", r"^    def (test_pendant_\w+)")))]
 
 
 def lancer(suite):
