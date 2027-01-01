@@ -96,7 +96,7 @@ def ajouter(classe, script="scenario_protection.py"):
     setattr(Scenario, "test_" + classe, test)
 
 
-for c in ("Porte", "TerrainFictif", "RekordSync", "Serato", "SeratoPannes", "Processus"):
+for c in ("Porte", "TerrainFictif", "RekordSync", "Serato", "SeratoPannes", "Processus", "Nettoyage"):
     ajouter(c)
 for c in ("Ecritures", "Coupures", "Lectures", "Sauvegardes", "Reglages", "Manifestes"):
     ajouter(c, "scenario_fichiers.py")

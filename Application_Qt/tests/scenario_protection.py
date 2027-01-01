@@ -11,6 +11,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 import unittest
 import uuid
 from contextlib import closing
@@ -101,6 +103,80 @@ def couper(genre):
     s.traiter({"operation": "executer", **tout(a["recu"])})
 
 
+def vider(dossier, delais=(0.02, 0.05, 0.1, 0.2, 0.4)):
+    """Efface un dossier du profil d'essai, et aucun autre. Un fichier lu au même moment par un autre programme ne peut pas être effacé : six tentatives
+    au plus, 0,77 s d'attente en tout, puis l'erreur de Windows telle quelle. Elle était ignorée : le test suivant échouait alors sans dire pourquoi."""
+    if Path(os.path.realpath(PROFIL.racine)) not in Path(os.path.realpath(dossier)).parents:
+        raise ValueError(f"hors du profil d'essai, non effacé : {dossier}")
+    for attente in (*delais, None):
+        try:
+            return shutil.rmtree(dossier)
+        except OSError as e:
+            absent = isinstance(e, FileNotFoundError)
+            if absent and not os.path.lexists(dossier):
+                return
+            if attente is None or not (absent or getattr(e, "winerror", None) in (5, 32, 145)):
+                raise
+        time.sleep(attente)
+
+
+class Nettoyage(unittest.TestCase):
+    """Le nettoyage du banc entre deux tests : borné, limité au profil d'essai, et jamais muet."""
+
+    def setUp(self):
+        self.ici = TERRAIN / "nettoyage"
+        with GARDE.autoriser():
+            (self.ici / "sous").mkdir(parents=True)
+            (self.ici / "sous" / "a.crate").write_bytes(b"fictif")
+
+    def effacer(self, dossier=None, **remplace):
+        """Erreur rendue, tentatives et attentes."""
+        vrai, essais, attentes = remplace.get("rmtree", shutil.rmtree), [], []
+        with GARDE.autoriser(), patch.object(shutil, "rmtree", lambda d: (essais.append(d), vrai(d))), patch.object(time, "sleep", lambda s, dormir=time.sleep: (attentes.append(s), dormir(s))):
+            try:
+                vider(dossier or self.ici)
+                return None, len(essais), attentes
+            except Exception as e:
+                return e, len(essais), attentes
+
+    def test_lecteur_de_passage(self):
+        flux = open(self.ici / "sous" / "a.crate", "rb")
+        fil = threading.Timer(0.1, flux.close)
+        fil.start()
+        erreur, essais, _ = self.effacer()
+        fil.join()
+        self.assertIsNone(erreur)
+        self.assertGreater(essais, 1)
+        self.assertFalse(self.ici.exists())
+
+    def test_lecteur_permanent(self):
+        with open(self.ici / "sous" / "a.crate", "rb"):
+            erreur, essais, attentes = self.effacer()
+        self.assertEqual((erreur.winerror, essais, attentes), (32, 6, [0.02, 0.05, 0.1, 0.2, 0.4]))
+        self.assertEqual((self.ici / "sous" / "a.crate").read_bytes(), b"fictif")
+        self.assertIsNone(self.effacer()[0])
+
+    def test_dossier_absent(self):
+        self.assertIsNone(self.effacer()[0])
+        self.assertEqual(self.effacer(), (None, 1, []))
+
+    def test_autres_erreurs_rendues_aussitot(self):
+        for erreur in (OSError(0, "droits", None, 1314), OSError("sans numéro Windows"), ValueError("autre")):
+            with self.subTest(erreur=erreur):
+                def rmtree(_dossier):
+                    raise erreur
+                self.assertEqual(self.effacer(rmtree=rmtree), (erreur, 1, []))
+        self.assertIsNone(self.effacer()[0])
+
+    def test_rien_hors_du_profil(self):
+        for dossier in (DEHORS, PROFIL.racine, PROFIL.racine.parent, self.ici / ".." / ".." / ".." / ".." / "dehors"):
+            with self.subTest(dossier=dossier):
+                erreur, essais, _ = self.effacer(dossier)
+                self.assertIsInstance(erreur, ValueError)
+                self.assertEqual(essais, 0)
+        self.assertIsNone(self.effacer()[0])
+
+
 class Cas(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -111,7 +187,7 @@ class Cas(unittest.TestCase):
     def setUp(self):
         with GARDE.autoriser():
             for dossier in (DEMO, PROFIL.bases, PROFIL.journaux, PROFIL.sauvegardes, PROFIL.config, PROFIL.chemins["maison"] / "AppData"):
-                shutil.rmtree(dossier, ignore_errors=True)
+                vider(dossier)
             shutil.copytree(MODELE, DEMO)
         self.avant = empreinte()
 

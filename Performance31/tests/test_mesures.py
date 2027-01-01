@@ -177,12 +177,12 @@ class Campagne(unittest.TestCase):
 
 class MachineJetable(unittest.TestCase):
     """Des variables GitHub, même complètes, ne suffisent jamais à lancer sur un PC les opérations réservées à une machine jetable."""
-    def essayer(self, produit, session):
+    def essayer(self, produit, session, modele="Virtual Machine"):
         import bac_a_sable
         import preparer_runner
         vu = mock.Mock(product_type=produit)
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, CheminsPrives.RUNNER), mock.patch.object(sys, "getwindowsversion", lambda: vu), \
-                mock.patch.object(os, "getlogin", lambda: session), mock.patch.object(subprocess, "run") as lancer, mock.patch.object(subprocess, "Popen") as ouvrir, \
+                mock.patch.object(os, "getlogin", lambda: session), mock.patch.object(commun, "modele", lambda: modele), mock.patch.object(subprocess, "run") as lancer, mock.patch.object(subprocess, "Popen") as ouvrir, \
                 mock.patch.object(bac_a_sable.shutil, "copytree") as copier:
             jetable, neuf = commun.machine_jetable(), os.path.join(d, "neuf")
             if not jetable:
@@ -199,6 +199,9 @@ class MachineJetable(unittest.TestCase):
         for produit, session in ((1, "runneradmin"), (1, "quelquun"), (3, "quelquun"), (2, "runneradmin")):
             with self.subTest(produit=produit, session=session):
                 self.assertFalse(self.essayer(produit, session))
+
+    def test_un_vrai_serveur_est_refuse(self):
+        self.assertFalse(self.essayer(3, "runneradmin", "PowerEdge R740"))
 
     def test_serveur_avec_la_session_du_runner(self):
         self.assertTrue(self.essayer(3, "RunnerAdmin"))

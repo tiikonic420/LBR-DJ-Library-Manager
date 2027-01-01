@@ -27,11 +27,18 @@ def runner_heberge():
     return e.get("GITHUB_ACTIONS") == "true" and e.get("RUNNER_ENVIRONMENT") == "github-hosted" and bool(e.get("GITHUB_RUN_ID"))
 
 
+def modele():
+    """Modèle de la machine, donné par son micrologiciel."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS") as cle:
+        return winreg.QueryValueEx(cle, "SystemProductName")[0]
+
+
 def machine_jetable():
-    """Ce que Windows dit lui-même de la machine, sans aucune variable d'environnement : une édition serveur, avec la session « runneradmin ». Vrai sur un
-    runner GitHub et dans la machine virtuelle d'essai, jamais sur un PC. Exigé avant toute opération qui ne doit pas toucher un PC : disques virtuels,
+    """Ce que Windows dit lui-même de la machine, sans aucune variable d'environnement : une machine virtuelle, une édition serveur et la session « runneradmin ».
+    Les trois à la fois : vrai sur un runner GitHub et dans la machine virtuelle d'essai. Exigé avant toute opération qui ne doit pas toucher un PC : disques virtuels,
     dossiers à la racine de C:. Des variables GitHub fictives ont déjà suffi, une fois, à lancer ces opérations sur un PC."""
-    return sys.platform == "win32" and sys.getwindowsversion().product_type == 3 and os.getlogin().lower() == "runneradmin"
+    return sys.platform == "win32" and modele() == "Virtual Machine" and sys.getwindowsversion().product_type == 3 and os.getlogin().lower() == "runneradmin"
 
 
 def portable():
