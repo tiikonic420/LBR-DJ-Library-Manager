@@ -40,6 +40,7 @@ def _commandes(eteindre=True):
     lignes += ["set PYTHONPATH=", "set LBR_TEST_MODE=1"]
     for nom, (fichier, _n) in SUITES.items():
         lignes += [f"mkdir C:\\t\\{nom}", *(f"set {v}=C:\\t\\{nom}" for v in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")),
+                   f"mkdir C:\\t\\temporaire-{nom}", *(f"set {v}=C:\\t\\temporaire-{nom}" for v in ("TEMP", "TMP", "TMPDIR")),      # propre à la suite, jamais en nom court
                    f"C:\\py\\python.exe {fichier.replace('/', chr(92))} -v > C:\\sortie\\{nom}.log 2>&1", f"echo %ERRORLEVEL% > C:\\sortie\\{nom}.code"]
     return "\r\n".join([*lignes, "echo fini > C:\\sortie\\fini.txt", *(["shutdown /s /t 2"] if eteindre else []), ""])
 
