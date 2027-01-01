@@ -44,7 +44,7 @@ def main():
     import commun
     import portable31
     import valider_workflows
-    if not commun.runner_heberge():
+    if not commun.runner_heberge() or not commun.machine_jetable():
         sys.exit("Réservé à un runner GitHub hébergé.")
     if os.path.exists(BASE):
         sys.exit("Le runner n'est pas neuf : " + BASE + " existe déjà.")

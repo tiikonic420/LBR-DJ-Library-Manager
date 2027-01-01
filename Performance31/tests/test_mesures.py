@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -171,6 +173,35 @@ class Campagne(unittest.TestCase):
         with self.assertRaises(conditions.ConditionRefusee):
             conditions.vider_cache_fichiers("C")
         self.assertEqual(contenu(), avant, "une commande refusée ne crée rien, sur aucun disque")
+
+
+class MachineJetable(unittest.TestCase):
+    """Des variables GitHub, même complètes, ne suffisent jamais à lancer sur un PC les opérations réservées à une machine jetable."""
+    def essayer(self, produit, session):
+        import bac_a_sable
+        import preparer_runner
+        vu = mock.Mock(product_type=produit)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, CheminsPrives.RUNNER), mock.patch.object(sys, "getwindowsversion", lambda: vu), \
+                mock.patch.object(os, "getlogin", lambda: session), mock.patch.object(subprocess, "run") as lancer, mock.patch.object(subprocess, "Popen") as ouvrir, \
+                mock.patch.object(bac_a_sable.shutil, "copytree") as copier:
+            jetable, neuf = commun.machine_jetable(), os.path.join(d, "neuf")
+            if not jetable:
+                with self.assertRaisesRegex(RuntimeError, "machine jetable"):
+                    bac_a_sable.executer(neuf)
+                with self.assertRaisesRegex(RuntimeError, "réservée à un runner"):
+                    bac_a_sable._directement(neuf, neuf, neuf)
+                with self.assertRaisesRegex(SystemExit, "Réservé à un runner"):
+                    preparer_runner.main()
+                self.assertEqual((os.listdir(d), lancer.called, ouvrir.called, copier.called), ([], False, False, False))
+            return jetable
+
+    def test_un_pc_est_toujours_refuse(self):
+        for produit, session in ((1, "runneradmin"), (1, "quelquun"), (3, "quelquun"), (2, "runneradmin")):
+            with self.subTest(produit=produit, session=session):
+                self.assertFalse(self.essayer(produit, session))
+
+    def test_serveur_avec_la_session_du_runner(self):
+        self.assertTrue(self.essayer(3, "RunnerAdmin"))
 
 
 class CheminsPrives(unittest.TestCase):

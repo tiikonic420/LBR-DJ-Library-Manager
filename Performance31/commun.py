@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import shutil
+import sys
 import time
 import uuid
 
@@ -24,6 +25,13 @@ def runner_heberge():
     """Machine jetable de GitHub Actions. Un PC n'en remplit jamais les trois conditions par accident."""
     e = os.environ
     return e.get("GITHUB_ACTIONS") == "true" and e.get("RUNNER_ENVIRONMENT") == "github-hosted" and bool(e.get("GITHUB_RUN_ID"))
+
+
+def machine_jetable():
+    """Ce que Windows dit lui-même de la machine, sans aucune variable d'environnement : une édition serveur, avec la session « runneradmin ». Vrai sur un
+    runner GitHub et dans la machine virtuelle d'essai, jamais sur un PC. Exigé avant toute opération qui ne doit pas toucher un PC : disques virtuels,
+    dossiers à la racine de C:. Des variables GitHub fictives ont déjà suffi, une fois, à lancer ces opérations sur un PC."""
+    return sys.platform == "win32" and sys.getwindowsversion().product_type == 3 and os.getlogin().lower() == "runneradmin"
 
 
 def portable():

@@ -61,7 +61,7 @@ def _actif():
 def _directement(dossier, entree, sortie):
     """Runner GitHub seulement. `entree` et `sortie` sont recopiés aux emplacements du bac à sable ; le script est le même, sans l'arrêt de la machine."""
     commun_c = {r"C:\entree": entree, r"C:\py": os.path.dirname(commun.python())}
-    if not commun.runner_heberge() or any(os.path.exists(c) for c in (*commun_c, r"C:\sortie", r"C:\t", *(v + "\\" for v in VOLUMES.values()))):
+    if not commun.runner_heberge() or not commun.machine_jetable() or any(os.path.exists(c) for c in (*commun_c, r"C:\sortie", r"C:\t", *(v + "\\" for v in VOLUMES.values()))):
         raise RuntimeError("exécution directe réservée à un runner GitHub neuf")
     for cible, source in commun_c.items():
         shutil.copytree(source, cible)
@@ -74,8 +74,10 @@ def _directement(dossier, entree, sortie):
 
 
 def executer(dossier):
-    os.makedirs(dossier)                                     # toujours neuf
     direct = commun.runner_heberge()
+    if direct and not commun.machine_jetable():              # avant toute création : rien n'a encore été écrit
+        raise RuntimeError("variables de GitHub présentes, mais Windows ne reconnaît pas une machine jetable : rien n'est lancé")
+    os.makedirs(dossier)                                     # toujours neuf
     if not direct and _actif():
         raise RuntimeError("un Bac à sable Windows est déjà ouvert : il n'est pas touché, relance après l'avoir fermé")
     sys.path.insert(0, os.path.join(commun.APPLICATION_QT, "tests"))
