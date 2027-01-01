@@ -1,0 +1,19 @@
+{
+ "etapes": ["Alpha 1", "Alpha 2", "Alpha 3", "Alpha 4", "Beta 1"],
+ "criteres": [
+  {"nom": "CPU au repos (% d'un cœur)", "etape": "Alpha 1", "mesure": "phases/S2_repos_surveillance_xml/cpu_pourcent_un_coeur", "seuil": 0.5},
+  {"nom": "Octets écrits au repos", "etape": "Alpha 1", "mesure": "phases/S2_repos_surveillance_xml/octets_ecrits", "seuil": 0},
+  {"nom": "Lignes d'historique au repos", "etape": "Alpha 1", "mesure": "verifs/S2_lignes_journal", "seuil": 0},
+  {"nom": "Seconde analyse des tags (s)", "etape": "Alpha 2", "mesure": "phases/S5_seconde_analyse/duree_s", "seuil": 30},
+  {"nom": "Latence médiane, analyse des tags (ms)", "etape": "Alpha 3", "mesure": "phases/S5_analyse_tags/latence_interne_ms/mediane", "seuil": 16},
+  {"nom": "Latence P95, analyse des tags (ms)", "etape": "Alpha 3", "mesure": "phases/S5_analyse_tags/latence_interne_ms/p95", "seuil": 25},
+  {"nom": "Latence P99, analyse des tags (ms)", "etape": "Alpha 3", "mesure": "phases/S5_analyse_tags/latence_interne_ms/p99", "seuil": 35},
+  {"nom": "Latence maximale, analyse des tags (ms)", "etape": "Alpha 3", "mesure": "phases/S5_analyse_tags/latence_interne_ms/max", "seuil": 50},
+  {"nom": "Latence maximale, indexation (ms)", "etape": "Alpha 3", "mesure": "phases/S3_indexation_initiale/latence_interne_ms/max", "seuil": 50},
+  {"nom": "Annulation d'une indexation (s)", "etape": "Alpha 3", "mesure": "phases/S13_annulation_indexation/duree_s", "seuil": 1},
+  {"nom": "Tri, P95 (ms)", "etape": "Alpha 4", "mesure": "actions_ms/S6_tri/p95", "seuil": 100},
+  {"nom": "Recherche, P95 (ms)", "etape": "Alpha 4", "mesure": "actions_ms/S6_recherche/p95", "seuil": 100},
+  {"nom": "Édition d'une cellule, P95 (ms)", "etape": "Alpha 4", "mesure": "actions_ms/S6_edition_cellule/p95", "seuil": 100},
+  {"nom": "Édition d'une cellule, P99 (ms)", "etape": "Alpha 4", "mesure": "actions_ms/S6_edition_cellule/p99", "seuil": 200}
+ ]
+}

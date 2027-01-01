@@ -1,0 +1,217 @@
+{
+ "description": "Tous les emplacements ou la 3.0.1 ecrit ses propres donnees, et leur equivalent 3.1.",
+ "emplacements": [
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-DJ-Library-Manager-Candidates",
+   "contenu": "Réglages de l'interface",
+   "cible": "config",
+   "moyen": "adaptation",
+   "module": "LBR_DJ_Library_Manager_FINAL.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-DJ-Library-Manager/interface.json",
+   "contenu": "Ancien emplacement des réglages",
+   "cible": "config",
+   "moyen": "adaptation",
+   "module": "manager_core.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-DJ-Library-Manager/rekordsync6",
+   "contenu": "RekordSync : réglages, aperçus, journal, historique",
+   "cible": "bases/rekordsync6",
+   "moyen": "variable LBR_RS_HOME",
+   "module": "rekord_engine.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-DJ-Library-Manager/backup_deletions.jsonl",
+   "contenu": "Historique des suppressions de sauvegardes",
+   "cible": "journaux",
+   "moyen": "adaptation",
+   "module": "backup_deletion.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-DJ-Library-Manager/serato_markers_written.json",
+   "contenu": "Repères Serato posés par LBR",
+   "cible": "bases",
+   "moyen": "adaptation",
+   "module": "serato_markers.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR Tag Studio",
+   "contenu": "Colonnes de Tag Studio",
+   "cible": "config",
+   "moyen": "module verrouillé",
+   "module": "modules/tag_studio.py"
+  },
+  {
+   "base": "APPDATA",
+   "chemin": "LBR-Rekordbox-Sync",
+   "contenu": "Ancien contrôleur RekordSync 5.0.6",
+   "cible": "config",
+   "moyen": "adaptation",
+   "module": "modules/rekordsync_v5_0_6.py"
+  },
+  {
+   "base": "LOCALAPPDATA",
+   "chemin": "LBR-DJ-Library-Manager-Candidates",
+   "contenu": "Index, tâches, sauvegardes communes",
+   "cible": "bases et sauvegardes",
+   "moyen": "adaptation",
+   "module": "workspace_ui.py"
+  },
+  {
+   "base": "LOCALAPPDATA",
+   "chemin": "LBR-DJ-Library-Manager/logs",
+   "contenu": "Journaux et diagnostic",
+   "cible": "journaux",
+   "moyen": "adaptation",
+   "module": "start.pyw, diagnostics.py"
+  },
+  {
+   "base": "LOCALAPPDATA",
+   "chemin": "LBR-DJ-Library-Manager/rekordsync6-backups",
+   "contenu": "Sauvegardes RekordSync",
+   "cible": "sauvegardes/rekordsync6",
+   "moyen": "variable LBR_RS_BACKUPS",
+   "module": "rekord_engine.py"
+  },
+  {
+   "base": "LOCALAPPDATA",
+   "chemin": "rbsync",
+   "contenu": "Ancien environnement rbsync",
+   "cible": "bases/rbsync",
+   "moyen": "variable RBSYNC_HOME et adaptation",
+   "module": "modules/rekordsync_v5_0_6.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": ".rekordbox_serato_sync_lbr.json",
+   "contenu": "Réglages Serato",
+   "cible": "config",
+   "moyen": "adaptation",
+   "module": "modules/rekordbox_serato_v1_4.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": ".rekordbox_serato_hotcue_state_lbr.json",
+   "contenu": "État des Hot Cues",
+   "cible": "bases",
+   "moyen": "adaptation",
+   "module": "modules/rekordbox_serato_v1_4.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": ".rekordbox_serato_sync_history_lbr.json",
+   "contenu": "Historique Serato",
+   "cible": "journaux",
+   "moyen": "adaptation",
+   "module": "modules/rekordbox_serato_v1_4.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": "Documents/LBR Tag Studio/Backups",
+   "contenu": "Seconde copie avant écriture de tags",
+   "cible": "sauvegardes/tag-studio",
+   "moyen": "module verrouillé",
+   "module": "modules/tag_studio.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": "Documents/LBR-Rekordbox-Sync",
+   "contenu": "Sauvegardes du contrôleur 5.0.6",
+   "cible": "sauvegardes/rekordsync5",
+   "moyen": "module verrouillé",
+   "module": "modules/rekordsync_v5_0_6.py"
+  },
+  {
+   "base": "USERPROFILE",
+   "chemin": "Documents/rbsync",
+   "contenu": "Sauvegardes et journal de rbsync (défaut)",
+   "cible": "bases/rbsync",
+   "moyen": "variable RBSYNC_HOME",
+   "module": "rbsync (dépendance)"
+  },
+  {
+   "base": "SERATO",
+   "chemin": "LBR_Backups",
+   "contenu": "Sauvegardes de crates et Hot Cues, dans le vrai dossier Serato",
+   "cible": "sauvegardes/serato",
+   "moyen": "module verrouillé",
+   "module": "modules/rekordbox_serato_v1_4.py, backup_deletion.py, spaces.py"
+  }
+ ],
+ "acces_indirects": [
+  {
+   "acces": "find_serato_roots explore la racine de tous les lecteurs, USB compris",
+   "module": "modules/rekordbox_serato_v1_4.py",
+   "traitement": "limiter au dossier choisi ; détection sur demande uniquement"
+  },
+  {
+   "acces": "auto_detect_serato remplace le dossier configuré par le vrai _Serato_ à l'ouverture de la page",
+   "module": "modules/rekordbox_serato_v1_4.py",
+   "traitement": "ne jamais remplacer un dossier déjà choisi"
+  },
+  {
+   "acces": "default_db_path propose la vraie bibliothèque Rekordbox",
+   "module": "rekord_engine.py, rbsync, pyrekordbox",
+   "traitement": "verrou de terrain avant RC1, puis choix explicite"
+  },
+  {
+   "acces": "Processus RekordSync, suppression, réparation, compatibilité, expression régulière",
+   "module": "rekordsync_v6.py, rekord_compatibility.py, library_services.py",
+   "traitement": "environnement construit par profile_paths, jamais hérité tel quel"
+  },
+  {
+   "acces": "Verrou de lancement commun aux portables",
+   "module": "Build/Launcher.cs",
+   "traitement": "conservé : 3.0.1 et 3.1 ne s'ouvrent jamais ensemble"
+  }
+ ],
+ "retentions_automatiques": [
+  {
+   "regle": "15 sauvegardes de synchronisation",
+   "module": "rekord_engine.py",
+   "arret": "modification à soumettre"
+  },
+  {
+   "regle": "15 sauvegardes de suppression",
+   "module": "rekord_delete.py",
+   "arret": "modification à soumettre"
+  },
+  {
+   "regle": "30 sauvegardes rbsync",
+   "module": "rbsync (dépendance)",
+   "arret": "variable RBSYNC_KEEP_BACKUPS=0, sans modification"
+  }
+ ],
+ "sources_recensees": {
+  "LBR_DJ_Library_Manager_FINAL.py": 5,
+  "backup_deletion.py": 3,
+  "diagnostics.py": 1,
+  "library_services.py": 2,
+  "manager_core.py": 1,
+  "rekord_batch_sync.py": 1,
+  "rekord_compatibility.py": 3,
+  "rekord_diagnostic_ui.pyw": 2,
+  "rekord_engine.py": 11,
+  "rekord_local_sync.py": 1,
+  "rekord_recovery.py": 1,
+  "rekord_repair_preview.py": 1,
+  "rekord_repair_transaction.py": 1,
+  "reliability.py": 2,
+  "serato_markers.py": 2,
+  "spaces.py": 2,
+  "start.pyw": 2,
+  "workspace_ui.py": 2,
+  "modules/rekordbox_serato_v1_4.py": 21,
+  "modules/rekordsync_v5_0_6.py": 11,
+  "modules/rekordsync_v6.py": 2,
+  "modules/tag_studio.py": 3
+ }
+}

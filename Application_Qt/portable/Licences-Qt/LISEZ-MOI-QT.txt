@@ -1,0 +1,30 @@
+QT ET PYSIDE6 DANS CE LOGICIEL
+
+PERFORMANCE 3.1 utilise Qt 6.12.1, PySide6-Essentials 6.12.1 et shiboken6 6.12.1 (The Qt Company Ltd. et contributeurs)
+sous licence GNU LGPL version 3 (LGPL-3.0.txt, qui complète la GPL version 3 : ..\LBR-GPL-3.0.txt).
+
+BIBLIOTHÈQUES LIVRÉES
+- Elles sont livrées sans aucune modification, en fichiers séparés, dans
+  _internal\python\Lib\site-packages\PySide6 et shiboken6. Seules celles dont le logiciel se sert sont présentes.
+- Les fichiers viennent des deux paquets officiels de PyPI. Leurs empreintes SHA-256 sont dans VERSIONS.json.
+
+LES REMPLACER
+- Tu peux utiliser une version modifiée de Qt, de PySide6 ou de shiboken6, compatible avec la 6.12.1 :
+  ferme le logiciel, remplace les fichiers de ces deux dossiers, puis relance-le. Rien ne vérifie ni ne bloque ce remplacement.
+- Les conditions de LBR ne s'opposent ni à cette modification, ni à la rétro-ingénierie nécessaire pour la mettre au point.
+
+COMPOSANTS TIERS INTÉGRÉS À QT
+- Le dossier « composants » contient un fichier par composant : version, auteurs et texte de licence. Tous viennent des archives de sources
+  officielles de Qt 6.12.1 et de PySide6 6.12.1. ICU-74.txt couvre les données PySide6\resources\icudtl.dat.
+- Ce logiciel utilise en partie le travail de l'équipe FreeType (https://freetype.org) et de l'Independent JPEG Group.
+- Le dossier « inventaires » contient les inventaires fournis avec les paquets d'origine complets, dont une partie seulement est livrée ici.
+
+CODE SOURCE
+  Qt         https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/
+             qtbase-everywhere-src-6.12.1.tar.xz
+             SHA-256 cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53
+             qttranslations-everywhere-src-6.12.1.tar.xz
+             SHA-256 5d537a0b849df9a0586fb20435ce232bc3e21e95025134f6ea8f5cc19622158a
+  PySide6    https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/
+  shiboken6  pyside-setup-everywhere-src-6.12.1.tar.xz
+             SHA-256 0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300

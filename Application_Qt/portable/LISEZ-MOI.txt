@@ -1,0 +1,69 @@
+LBR DJ LIBRARY MANAGER — PERFORMANCE 3.1.0 RC1
+Version candidate, non signée. Ce n'est pas une version stable. Ses écritures sont qualifiées sur des bibliothèques de test, pas encore sur de
+vraies bibliothèques DJ.
+
+LANCER
+1. Extrais tout le contenu du ZIP : clic droit, « Extraire tout ». Le Bureau convient. N'ouvre pas le logiciel depuis le ZIP.
+2. Double-clique sur LBR_DJ_Library_Manager_3.1.exe. Python et Qt sont fournis : il n'y a rien à installer.
+3. Windows peut afficher un avertissement SmartScreen, car le logiciel n'est pas signé.
+   Si le « Contrôle intelligent des applications » de Windows est activé, il bloque le logiciel dès le lancement, avec ou sans Internet, car il refuse
+   les programmes non signés. Rien n'est alors écrit. Ne désactive pas cette protection pour LBR : cette version n'est pas faite pour ce PC.
+
+CONFIGURATION ESSAYÉE
+- Windows 11 x64, sur l'ordinateur de test. Windows 10 n'est pas qualifié.
+- Serato DJ Pro 5.2.0, pour les essais décrits dans les notes de version. Les autres versions, dont Serato 3 et 4, n'ont pas été vérifiées.
+
+PREMIER ESSAI CONSEILLÉ
+1. Travaille d'abord sur une copie de ta bibliothèque, jamais sur l'originale.
+2. Ouvre Paramètres, puis choisis le dossier musical, le master.db, l'export XML et le dossier _Serato_ de cette copie.
+   Le logiciel ne lit et ne modifie que les emplacements affichés ici.
+   Le master.db de Rekordbox y est inscrit automatiquement, comme dans la 3.0.1 : remplace-le par celui de ta copie.
+   Cela ne permet aucune écriture : chaque écriture demande un aperçu, puis ton accord.
+   Pour le _Serato_ d'une copie, LBR prévient que Serato ne lit pas ce dossier et te demande de confirmer : c'est normal.
+3. Ferme Rekordbox et Serato avant toute écriture.
+4. Lis chaque aperçu avant de confirmer.
+
+CHOISIR LE BON DOSSIER SERATO
+1. Ouvre Serato une première fois, puis ferme-le : il crée sa bibliothèque.
+2. Dans LBR : Paramètres, ligne « Dossier _Serato_ », bouton Détecter. LBR propose le dossier que Serato lit sur le disque de ta musique :
+   - sur le disque de ton dossier Musique de Windows, même déplacé : Musique\_Serato_
+   - sur un autre disque : _Serato_ à la racine de ce disque.
+3. Un dossier que Serato ignorerait est refusé, avec la raison. Un cas douteux demande ta confirmation.
+4. Après un transfert, ouvre Serato et vérifie tes playlists. Si elles semblent vides, ferme-le complètement et rouvre-le une fois.
+   « FICHIERS IDENTIQUES » veut dire que le fichier de la playlist est à jour, pas que Serato l'affiche.
+5. FLAC : pour qu'un FLAC reçoive ses Hot Cues, pose d'abord un Hot Cue dessus dans Serato, puis ferme Serato. L'ouvrir ne suffit pas.
+
+LIMITES
+- Vers Serato, ne sont pas transférés : Beatgrids, Memory Cues, marqueurs des WAV et des M4A. Huit boucles au maximum par morceau.
+- Les pochettes des fichiers OGG et Opus ne peuvent pas être modifiées : l'écriture échoue et le fichier reste intact.
+- La liste complète est dans Documents\COMPATIBILITE_ET_LIMITES.md.
+
+METTRE À JOUR DEPUIS UNE VERSION DE TEST 3.1 (FINAL LOCAL)
+1. Ferme l'ancienne version, ainsi que Rekordbox et Serato.
+2. Extrais ce ZIP dans un nouveau dossier, sans écraser l'ancien, puis lance la nouvelle version.
+3. Réglages, index, historique et sauvegardes sont retrouvés : les versions 3.1 partagent le même profil. Garde l'ancien dossier quelque temps.
+Depuis la 3.0.1 : Documents\MIGRATION_DEPUIS_3.0.1.md.
+
+REVENIR EN ARRIÈRE
+- Vers une FINAL LOCAL : ferme cette version et relance l'ancien dossier. Réglages et sauvegardes restent utilisables.
+- Vers la 3.0.1 : elle a son propre profil et retrouve ses réglages. Elle ne voit pas les sauvegardes de la 3.1 : restaure-les d'abord depuis la 3.1.
+- Changer de version n'annule pas les écritures déjà faites. Pour cela : Sauvegardes et récupération, puis Restaurer.
+
+TES DONNÉES
+- Réglages, index, journaux et sauvegardes : %LOCALAPPDATA%\LBR-PERFORMANCE-3.1
+- Ce dossier est indépendant de la 3.0.1, qui peut rester installée. N'utilise pas les deux versions en même temps.
+- Aucune sauvegarde n'est supprimée automatiquement : surveille l'espace disque.
+- Pour désinstaller : supprime le dossier du logiciel. Garde %LOCALAPPDATA%\LBR-PERFORMANCE-3.1 tant que tu veux pouvoir restaurer.
+
+EN CAS DE PROBLÈME
+- Journal de démarrage : %LOCALAPPDATA%\LBR-PERFORMANCE-3.1\journaux\demarrage.log
+- Paramètres > À propos > Diagnostic d'installation.
+
+VÉRIFIER LE PAQUET
+SHA256_FICHIERS.txt donne l'empreinte de chaque fichier. VERSIONS.json donne le commit exact de construction et dit s'il est publié.
+
+DOCUMENTS
+Dossier Documents : guide, migration, sauvegarde et retour arrière, compatibilité et limites, notes de version.
+
+Licence : GPL-3.0-or-later (LICENSE.txt). Le code source est dans _internal\app. Composants tiers : Licences\INVENTAIRE_DES_COMPOSANTS.md.
+Logiciel indépendant, ni édité ni approuvé par AlphaTheta/Pioneer DJ ou Serato.

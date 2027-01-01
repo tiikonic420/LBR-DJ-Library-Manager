@@ -1,19 +1,34 @@
 name: PERFORMANCE 3.0 final qualification
 # Qualification of the current product (PERFORMANCE 3.0, portable, no MSI) on main and on the
 # release branch. The R10 workflow (MSI, 17 suites) is archived in .github/workflows-archive/.
+# Since 3.1, main also contains the Qt application: it is qualified by performance31.yml. This workflow only serves
+# 3.0.x maintenance branches, and refuses sources that contain 3.1 instead of building them under the 3.0.1 name.
 on:
   push:
     branches:
-      - main
-      - feature/claude-performance-final
+      - maintenance/3.0
   pull_request:
     branches:
-      - main
+      - maintenance/3.0
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Refuse 3.1 sources
+        run: |
+          if [ -d Application_Qt ] || [ -d Performance31 ]; then
+            echo "::error::Ces sources contiennent la 3.1 : utiliser performance31.yml. Aucun portable 3.0.1 n'est construit."
+            exit 1
+          fi
   engine-cross-platform:
+    needs: scope
     strategy:
       matrix:
         os: [windows-2025, ubuntu-latest]

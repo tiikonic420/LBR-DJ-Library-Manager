@@ -1,0 +1,10 @@
+Wintab API
+
+Licence : LicenseRef-Lcs-Telegraphics (LCS-Telegraphics License)
+Utilisation : Used in the Qt platform plugin for Windows. Configure with -no-feature-tabletevent to avoid.
+
+Copyright 1991-1998 by LCS/Telegraphics.
+
+----------------------------------------------------------------------------------------------------
+The text and information contained in this file may be freely used,
+copied, or distributed without compensation or licensing restrictions.
