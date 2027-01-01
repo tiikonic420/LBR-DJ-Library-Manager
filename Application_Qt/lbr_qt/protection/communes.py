@@ -13,7 +13,7 @@ from lbr_qt import VERSION
 from reliability import BackupStore, Conflict, atomic_json, digest, now
 
 from . import apparence
-from .regles import Refus
+from .regles import Refus, patienter
 
 BLOC = 1024 * 1024
 
@@ -109,9 +109,20 @@ class Magasin(BackupStore):
         return identifiant
 
     def mark(self, identifiant, state="completed"):
-        super().mark(identifiant, state)
+        """État et contenu de `BackupStore.mark`, relevés une seule fois : seule l'écriture du manifeste peut être recommencée."""
+        with self.lock:
+            donnees = self.load(identifiant)
+            for f in donnees["files"]:
+                chemin = Path(f["path"])
+                f["expected"], f["state"] = digest(chemin) if chemin.exists() else None, state
+            donnees["updated"] = now()
+            self._ecrire_manifeste(identifiant, donnees)
         if state in ("completed", "failed"):
             self.avancer()
+
+    def _ecrire_manifeste(self, identifiant, donnees):
+        """Verrou déjà tenu : aucun autre état ne peut être écrit entre deux tentatives."""
+        patienter(lambda: atomic_json(self._folder(identifiant) / "manifest.json", donnees))
 
     def solder(self, identifiant, resultats):
         """Fin d'un lot : {chemin: (état, empreinte)}. Les empreintes viennent d'être vérifiées, rien n'est relu."""
@@ -120,7 +131,7 @@ class Magasin(BackupStore):
             for f in donnees["files"]:
                 f["state"], f["expected"] = resultats[f["path"]]
             donnees["updated"] = now()
-            atomic_json(self._folder(identifiant) / "manifest.json", donnees)
+            self._ecrire_manifeste(identifiant, donnees)
 
     def restore(self, identifiant, selected=None, checkpoint=lambda: None):
         """Suite, contrôles et états de `BackupStore.restore`. Deux ajouts, faits sur la copie avant qu'elle remplace le fichier, pour qu'une coupure
@@ -162,7 +173,7 @@ class Magasin(BackupStore):
                     inchange(f)
                     os.replace(copie, f["path"])
                     f["expected"], f["state"] = f["sha256"], "restored"
-                    atomic_json(self._folder(identifiant) / "manifest.json", donnees)
+                    self._ecrire_manifeste(identifiant, donnees)
                 self.mark(secours, "finished")
             finally:
                 for copie in copies:

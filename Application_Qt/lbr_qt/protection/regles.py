@@ -29,6 +29,19 @@ class Refus(Exception):
         self.code, self.message, self.details = code, message, details or {}
 
 
+def patienter(action, delais=(0.02, 0.05, 0.1, 0.2, 0.4)):
+    """Remplacement d'un petit fichier JSON de l'application : recommencé si un autre programme (antivirus, sauvegarde…) le lit à cet instant, car
+    Windows le refuse alors. Six tentatives au plus, 0,77 s d'attente en tout, puis l'erreur est rendue telle quelle. Toute autre erreur l'est
+    aussitôt. Jamais utilisé pour un fichier musical : un fichier ouvert ailleurs reste intact et signalé."""
+    for delai in (*delais, None):
+        try:
+            return action()
+        except PermissionError as erreur:
+            if delai is None or erreur.winerror not in (5, 32, 33):
+                raise
+            time.sleep(delai)
+
+
 def ecrire_json(chemin, valeur):
     """Remplacement atomique et durable."""
     chemin = Path(chemin)
@@ -39,7 +52,7 @@ def ecrire_json(chemin, valeur):
             json.dump(valeur, flux, ensure_ascii=False, indent=1)
             flux.flush()
             os.fsync(flux.fileno())
-        os.replace(provisoire, chemin)
+        patienter(lambda: os.replace(provisoire, chemin))
     finally:
         provisoire.unlink(missing_ok=True)
 

@@ -3,8 +3,10 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +23,29 @@ def audio(*extensions):
     return [str(p) for p in sorted(Path(LIB["source"]).rglob("*")) if p.suffix in (extensions or (".mp3", ".flac", ".m4a", ".wav", ".aiff"))]
 
 
+@contextmanager
+def lecteur(voulu, duree=None):
+    """Un vrai lecteur ouvre chaque JSON `voulu` juste avant son remplacement : Windows refuse vraiment. Libéré après `duree`, sinon à la fin.
+    Donne le nombre de tentatives par fichier."""
+    vrai, ouverts, essais = os.replace, {}, {}
+
+    def remplacer(source, cible, **k):
+        c = Path(cible)
+        if voulu(c) and c.exists():
+            essais[c] = essais.get(c, 0) + 1
+            if c not in ouverts:
+                ouverts[c] = open(c, "rb")
+                if duree:
+                    threading.Timer(duree, ouverts[c].close).start()
+        return vrai(source, cible, **k)
+    try:
+        with patch.object(os, "replace", remplacer):
+            yield essais
+    finally:
+        for flux in ouverts.values():
+            flux.close()
+
+
 def messages(operation, **demande):
     s = nouveau_service()
     return s.traiter({"operation": operation, **demande}), s.sortie.recus
@@ -28,6 +53,10 @@ def messages(operation, **demande):
 
 def couper(genre):
     """Arrêt net au pire moment : aucun nettoyage ne s'exécute."""
+    if genre == "attente":                            # fichiers écrits, manifeste occupé : arrêt pendant l'attente, avant la deuxième tentative
+        a = op("fichiers.apercu_tags", changements={c: {"title": "COUPÉ"} for c in audio(".mp3")[:3]})
+        with lecteur(lambda c: c.name == "manifest.json"), patch.object(time, "sleep", lambda _s: os._exit(9)):
+            op("executer", **tout(a["recu"]))
     s, vrai, n = nouveau_service(), os.replace if genre == "tags" else os.rename, [0]
     chemins = audio(".mp3")[:6]
     if genre == "tags":
@@ -546,6 +575,121 @@ class Reglages(CasFichiers):
         self.assertEqual((r["supprimees"], len(r["taches"]), r["supprimables"]), (1000, 1000, 1502), "seules les lignes choisies")
         r = op("systeme.supprimer_historique", tout=True, confirmation=True)
         self.assertEqual((r["supprimees"], r["taches"]), (1502, []))
+
+
+class Manifestes(CasFichiers):
+    """Un autre programme lit un fichier JSON de l'application pendant son remplacement : constaté sous Windows Server 2025."""
+    SUIVIS = staticmethod(lambda c: c.suffix == ".json")
+
+    def verifier_sauvegardes(self):
+        etats = {s["id"]: s["integrite"] for s in op("fichiers.sauvegardes", complet=True)["sauvegardes"]}
+        self.assertTrue(etats)
+        self.assertEqual(set(etats.values()), {"vérifiée"}, etats)
+        self.assertEqual([p for d in (DEMO, PROFIL.sauvegardes) for p in d.rglob(".lbr-*")], [], "aucune copie de travail oubliée")
+
+    def test_lecteur_de_passage(self):
+        """Écriture, restauration et renommage réussissent comme sans lui, et tout redevient identique à l'original."""
+        chemins = audio(".mp3")[:3]
+        a = op("fichiers.apercu_tags", changements={c: {"title": "Neuf"} for c in chemins})
+        with lecteur(self.SUIVIS, 0.25) as essais:
+            r = op("executer", **tout(a["recu"]))
+            self.assertEqual((r["ecrits"], r["echecs"]), (3, []))
+            self.assertIn("manifest.json", {c.name for c in essais})
+            self.assertGreater(max(essais.values()), 1, "le lecteur doit avoir gêné")
+            self.assertEqual(op("interruptions"), {})
+            self.assertEqual({T.read_tags(c)["title"] for c in chemins}, {"Neuf"})
+        self.verifier_sauvegardes()
+        with lecteur(self.SUIVIS, 0.25) as essais:
+            self.restaurer_tout()
+            self.assertGreater(max(essais.values()), 1)
+        self.assertEqual((empreinte(), op("interruptions")), (self.avant, {}))
+        self.verifier_sauvegardes()
+        a = op("fichiers.apercu_renommage", chemins=chemins, modele="NEUF {title}")
+        with lecteur(self.SUIVIS, 0.25) as essais:
+            r = op("executer", **tout(a["recu"]))
+            self.assertGreater(max(essais.values()), 1)
+        self.assertEqual((r["echecs"], op("interruptions"), len(list(DEMO.rglob("NEUF*")))), ([], {}, 3))
+
+    def test_lecteur_permanent(self):
+        """Six tentatives, puis l'erreur de Windows : l'opération reste à reprendre, et la reprise donne le résultat choisi."""
+        chemins = audio(".mp3")[:3]
+        for choix in ("restaurer", "conserver"):
+            with self.subTest(choix):
+                self.setUp()
+                a = op("fichiers.apercu_tags", changements={c: {"title": "Neuf"} for c in chemins})
+                with lecteur(lambda c: c.name == "manifest.json") as essais, self.assertRaises(PermissionError) as e:
+                    op("executer", **tout(a["recu"]))
+                self.assertEqual((e.exception.winerror, list(essais.values())), (5, [6]))
+                self.assertTrue(op("interruptions"))
+                self.verifier_sauvegardes()
+                op("executer", **tout(op("fichiers.apercu_reprise")["recu"], choix))
+                self.assertEqual(op("interruptions"), {})
+                self.assertEqual({T.read_tags(c)["title"] == "Neuf" for c in chemins}, {choix == "conserver"})
+                self.intacts(sauf=chemins if choix == "conserver" else ())
+
+    def test_bornes_et_autres_erreurs(self):
+        from lbr_qt.protection.regles import patienter
+        for erreur, refus, tentatives, attentes in ((5, 5, 6, 5), (32, 5, 6, 5), (33, 1, 2, 1), (5, 6, 6, 5), (112, 1, 1, 0), (3, 1, 1, 0), (1224, 1, 1, 0)):
+            with self.subTest(erreur=erreur, refus=refus), patch.object(time, "sleep") as dormir:
+                n = [0]
+
+                def action():
+                    n[0] += 1
+                    if n[0] <= refus:
+                        raise OSError(None, "essai", "x", erreur)
+                    return "écrit"
+                if refus < tentatives:
+                    self.assertEqual(patienter(action), "écrit")
+                else:
+                    with self.assertRaises(OSError) as e:
+                        patienter(action)
+                    self.assertEqual(e.exception.winerror, erreur)
+                self.assertEqual((n[0], dormir.call_count), (tentatives, attentes))
+                self.assertLess(sum(c.args[0] for c in dormir.call_args_list), 0.8)
+
+    def test_coupure_pendant_l_attente(self):
+        self.couper("attente")
+        chemins = audio(".mp3")[:3]
+        self.assertEqual({T.read_tags(c)["title"] for c in chemins}, {"COUPÉ"})
+        self.assertTrue(op("interruptions"))
+        op("executer", **tout(op("fichiers.apercu_reprise")["recu"], "restaurer"))
+        self.assertEqual((empreinte(), op("interruptions")), (self.avant, {}))
+
+    def test_etat_releve_une_seule_fois_et_jamais_ecrase(self):
+        """Pendant l'attente, un autre fil qui veut écrire le même manifeste attend son tour : le dernier état demandé est le dernier écrit."""
+        from lbr_qt.protection import communes
+        chemin = audio(".mp3")[0]
+        with GARDE.autoriser():
+            magasin = communes.Magasin(PROFIL.racine / "essai-manifestes")
+            i = magasin.create([chemin])
+            autre, vrai, lus = threading.Thread(target=magasin.mark, args=(i, "failed")), communes.digest, []
+
+            def relever(c):
+                lus.append(threading.current_thread())
+                return vrai(c)
+            dormir = time.sleep
+
+            def attendre(s):
+                if not autre.ident:
+                    autre.start()
+                dormir(s)
+            with patch.object(communes, "digest", relever), lecteur(lambda c: c.name == "manifest.json", 0.25) as essais, patch.object(time, "sleep", attendre):
+                magasin.mark(i, "completed")
+                autre.join(20)
+            self.assertGreater(sum(essais.values()), 2)
+            self.assertEqual(lus.count(threading.main_thread()), 1, "une seule lecture du morceau malgré plusieurs tentatives")
+            f = magasin.load(i)["files"][0]
+            self.assertEqual((f["state"], f["expected"]), ("failed", f["sha256"]))
+            magasin.verify(i)
+            shutil.rmtree(magasin.root)
+
+    def test_fichier_musical_jamais_reessaye(self):
+        chemin = audio(".mp3")[0]
+        a = op("fichiers.apercu_tags", changements={chemin: {"title": "Neuf"}})
+        with lecteur(lambda c: c == Path(chemin)) as essais:
+            r = op("executer", **tout(a["recu"]))
+        self.assertEqual((r["ecrits"], r["nombre_echecs"], list(essais.values())), (0, 1, [1]))
+        self.assertEqual(empreinte(), self.avant)
 
 
 if __name__ == "__main__":

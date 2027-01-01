@@ -98,7 +98,7 @@ def ajouter(classe, script="scenario_protection.py"):
 
 for c in ("Porte", "TerrainFictif", "RekordSync", "Serato", "SeratoPannes", "Processus"):
     ajouter(c)
-for c in ("Ecritures", "Coupures", "Lectures", "Sauvegardes", "Reglages"):
+for c in ("Ecritures", "Coupures", "Lectures", "Sauvegardes", "Reglages", "Manifestes"):
     ajouter(c, "scenario_fichiers.py")
 
 if __name__ == "__main__":
