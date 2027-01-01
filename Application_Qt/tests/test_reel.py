@@ -109,7 +109,7 @@ class RekordSync(Cas):
                     "sauvegardes.lister", "fichiers.sauvegardes"):
             self.assertIn(nom, reussies)
         self.assertNotIn("inattendu", autres)
-        self.assertRegex(self.r.reussir("systeme.diagnostic")["rapport"]["windows"], r"^Windows-1\d-10\.0\.\d+")
+        self.assertRegex(self.r.reussir("systeme.diagnostic")["rapport"]["windows"], r"^Windows-(1\d|2025Server)-10\.0\.\d+")
 
 
 # Chaque tentative réussie laisserait un fichier dans le dossier d'essai : le refus se constate aussi sur le disque.
