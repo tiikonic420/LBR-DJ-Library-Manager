@@ -154,6 +154,22 @@ class Decoupage(unittest.TestCase):
         self.assertEqual(sorted(self.methodes("test_ecritures.py", "Interruptions")), sorted(noms))
         self.assertEqual(sorted(x for x in self.lances("test_ecritures.py") if "pendant" in x), sorted(noms))
 
+    def test_groupes_de_protection_tous_lances(self):
+        """Un groupe déclaré dans test_protection.py mais absent de la qualification y était oublié sans bruit."""
+        import importlib
+        import sys
+        sys.path.insert(0, lancer_tests.QT)
+        T = importlib.import_module("test_protection")
+        ecrits = [n for s in ("scenario_protection.py", "scenario_fichiers.py") for n in self.groupes(s)]
+        self.assertEqual(sorted(self.lances("test_protection.py")), sorted("test_" + n for n in ecrits))
+        self.assertEqual(sorted(n for n in dir(T.Scenario) if n.startswith("test_")), sorted("test_" + n for n in ecrits))
+
+    def groupes(self, fichier):
+        """Toute classe qui contient au moins un test, quelle que soit sa classe de base."""
+        with open(os.path.join(lancer_tests.QT, fichier), encoding="utf-8") as flux:
+            arbre = ast.parse(flux.read())
+        return [c.name for c in arbre.body if isinstance(c, ast.ClassDef) and self.methodes(fichier, c.name)]
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

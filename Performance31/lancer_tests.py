@@ -26,7 +26,7 @@ def declares(fichier, motif):
 # Lus dans les fichiers : un test ajouté ne peut pas être oublié ici.
 SUITES += [(os.path.join(QT, f), (f"{c}.{n}",)) for f, c in (("test_interface.py", "Interface"), ("test_comparaison.py", "Comparaison"))
            for n in declares(f, r"^    def (test_\w+)")]
-CLASSES = [n for s in ("scenario_protection.py", "scenario_fichiers.py") for n in declares(s, r"^class (\w+)\(Cas\w*\)") if not n.startswith("Cas")]
+CLASSES = [n for s in ("scenario_protection.py", "scenario_fichiers.py") for n in declares(s, r"^class (\w+)\((?:Cas\w*|unittest\.TestCase)\)") if not n.startswith("Cas")]
 SUITES += [(os.path.join(QT, "test_protection.py"), (c,)) for c in ("Separation", *("Scenario.test_" + n for n in CLASSES))]
 
 
